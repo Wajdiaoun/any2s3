@@ -1,74 +1,48 @@
 # nfs2s3
 
-[![ShellCheck](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/shellcheck.yml/badge.svg)](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/shellcheck.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Tests](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/tests.yml/badge.svg)](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 🇬🇧 English | 🇫🇷 [Français](README.fr.md)
 
-**Safely migrate an NFS directory to an S3 bucket** (Scality RING, MinIO, Ceph, AWS S3 or any S3-compatible storage) **with zero risk of data loss**: progress bar, ETA, automatic resume after failures and integrity verification. Built on top of [rclone](https://rclone.org).
+Migrates file data (NFS, mounted SMB, local disk) to S3 storage (Scality RING / ARTESCA, MinIO, AWS…) **without data loss and with no file size limit in the tool**: part-level resume after a crash, end-to-end integrity checks, time-based bandwidth scheduling, proxy support, exportable profiles.
 
-Designed for sysadmins moving terabytes from NAS / NFS shares to object storage on RHEL and other Linux servers.
+> Version 0.1: the engine and the `nfs2s3` command. The web UI, API and advanced features are described in the [design document](docs/CONCEPTION.md) (in French). The tool's messages are in French.
 
-## Safety principles
+## Guarantees
 
-- Uses `rclone copy` only: **nothing is ever deleted**, neither on the source nor on S3.
-- Idempotent: re-running the same command resumes where the transfer stopped.
-- Automatic resume after outages (network, S3, NFS) with increasing back-off.
-- Post-copy verification: `size`, `checksum` (MD5) or `download` (full re-read).
-- Timestamped log and per-file report in `nfs2s3_logs/`.
+- **Never deletes** anything, on the source or on S3.
+- **Exact resume**: every part acknowledged by S3 is recorded in a SQLite journal. After `kill -9`, a network outage or a reboot, the next run resumes at the first missing part.
+- **Integrity**: every upload carries `Content-MD5`; part ETags and the final multipart ETag are recomputed and compared. In `sha256` mode (default) the full SHA-256 is computed before upload and stored as `x-amz-meta-sha256`; `download` mode re-reads the whole object.
+- **Files modified during the copy** are detected (size, mtime, and per-part MD5 on re-read) and never marked as copied.
+- **Idempotent**: re-running only sends what is missing or changed.
+- **Bounded memory** (`memory_budget`) whatever the file size; parts larger than the budget are streamed.
+- **Circuit breaker**: if S3 becomes unreachable, the job stops cleanly.
 
-## Requirements
+File size: the part size grows automatically to stay under 10,000 parts (about 525 MiB for a 5 TiB file). The only limit is the target's maximum **object** size: 5 TiB on AWS (`copy.max_object_size`).
 
-`rclone`, `jq`, `flock`, `numfmt` (coreutils), bash 5. On RHEL 9, `rclone` is available from EPEL or as the official binary.
-
-## Usage
+## Quick start (RHEL 9)
 
 ```bash
-export AWS_ACCESS_KEY_ID='...'
-export AWS_SECRET_ACCESS_KEY='...'
-
-./nfs2s3.sh -s /mnt/nfs/projects -d my-bucket/prefix -e https://s3.example.local \
-  -t 16 -b "08:00,100M 20:00,500M" -a 15m -V checksum -R 0 -w 30
+sudo dnf install -y python3.12 python3.12-pip
+sudo python3.12 -m venv /opt/nfs2s3 && sudo /opt/nfs2s3/bin/pip install "git+https://github.com/Wajdiaoun/nfs2s3"
+nfs2s3 profile init projects -o projects.yaml       # edit it
+nfs2s3 secret set s3-prod --s3 --access-key AKIA... # encrypted locally
+nfs2s3 test projects.yaml
+nfs2s3 run projects.yaml --dry-run && nfs2s3 run projects.yaml
 ```
 
-`-d my-bucket/prefix`: the bucket (must already exist) followed by an optional prefix. `-d my-bucket` copies to the bucket root.
-With a remote already defined in `rclone.conf`: `-d remote:my-bucket/prefix` (without `-e`).
+See the [French README](README.fr.md) for the full profile reference and commands.
 
-## Options
+## Tests
 
-| Option | Purpose |
-|---|---|
-| `-s DIR` | Source directory (NFS) |
-| `-d DEST` | `bucket/prefix` (with `-e`) or `remote:bucket/prefix` |
-| `-e URL` | S3 endpoint; keys via `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
-| `-k` | Skip TLS certificate verification |
-| `-t N` | Parallel transfers (default 8) |
-| `-b RATE` | Bandwidth limit, e.g. `50M` or `"08:00,20M 20:00,off"` |
-| `-V MODE` | `none`, `size`, `checksum` (default), `download` |
-| `-a AGE` | Skip files modified less than AGE ago (e.g. `15m`) |
-| `-x FILE` | File of exclude patterns |
-| `-i` | Never overwrite an existing, different S3 object |
-| `-L` | Follow symbolic links |
-| `-P` | No pre-scan |
-| `-r N` | rclone internal retries (default 3) |
-| `-R N` | Automatic resume attempts, `0` = unlimited (default 10) |
-| `-w SEC` | Wait before the 1st resume, doubled after each failure (max 15 min) |
-| `-l DIR` | Log directory |
-| `-n` | Dry run, nothing is written |
-| `-v` | Verbose log |
+```bash
+pip install -e ".[test]" && pytest
+NFS2S3_BIG_TEST=6 pytest tests/integration/test_big.py   # 6 GiB file
+```
 
-## Exit codes
+Each integration test runs against both moto and a disk-backed S3 test server; the suite covers `kill -9` resume, SIGINT, locking, lost uploads, random network cuts, authenticated proxy, rate limiting, scheduled pauses, files modified mid-upload, special files and non-UTF-8 names, on Python 3.9 to 3.13.
 
-`0` OK, `1` copy error, `2` verification failed, `64` usage error.
-
-## Limitations
-
-- An interrupted file is re-copied from the start, not from the last byte.
-- An outage can leave incomplete multipart uploads on S3: `rclone cleanup remote:bucket`.
-- For long copies, run inside `tmux` or via `systemd-run`.
-
-## Roadmap
-
-A web application (Python engine, API, web UI, multiple movers, migration certificate) is being designed: see the [design document](docs/CONCEPTION.md) (in French).
+The original rclone-based Bash script is kept in [`legacy/nfs2s3.sh`](legacy/nfs2s3.sh).
 
 ## License
 

@@ -1,0 +1,479 @@
+"""Commande nfs2s3."""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import json
+import logging
+import os
+import signal
+import sys
+import threading
+import time
+from datetime import datetime
+from pathlib import Path
+
+from pydantic import ValidationError
+
+from . import __version__
+from .core import journal as J
+from .core.engine import Job, JobLocked, TargetMismatch, default_state_dir
+from .core.keys import display_path
+from .profiles.model import Profile
+from .secrets import SecretStore
+from .units import human_duration, human_rate, human_size, human_speed
+
+EXIT_OK, EXIT_FAILED, EXIT_INTERRUPTED, EXIT_USAGE, EXIT_LOCKED = 0, 1, 3, 64, 75
+
+TEMPLATE = """\
+version: 1
+name: {name}
+source:
+  path: /mnt/nfs/projets
+  follow_symlinks: false
+  min_age: 15m              # ignore les fichiers modifiés il y a moins de 15 min
+  exclude: ["*.tmp", ".snapshot"]
+destination:
+  endpoint: https://s3.exemple.local
+  region: us-east-1
+  bucket: mon-bucket
+  prefix: projets/
+  credentials: ref:s3-prod  # nfs2s3 secret set s3-prod --s3   (ou « env »)
+  # ca_bundle: /etc/pki/tls/certs/ca-interne.pem
+network:
+  # proxy: http://proxy.exemple.local:8080
+  # proxy_credentials: ref:proxy-corp
+  no_proxy: []
+copy:
+  workers: 8                # fichiers en parallèle
+  part_concurrency: 4       # parts en parallèle par fichier
+  part_size: 64MiB          # agrandie automatiquement pour les très gros fichiers
+  verify: sha256            # none | size | sha256 | download
+  overwrite: if-different   # never | if-different | always
+  # rate: 100MB/s           # débit hors plages horaires (illimité par défaut)
+schedule:
+  timezone: Europe/Paris
+  windows:
+    - {{ days: [mon-fri], from: "08:00", to: "19:00", rate: 20MB/s }}
+    - {{ days: [sat], from: "10:00", to: "14:00", rate: pause }}
+"""
+
+
+# ---------------------------------------------------------------- utilitaires
+def _load_profile(path: str) -> Profile:
+    try:
+        return Profile.load(path)
+    except FileNotFoundError:
+        raise SystemExit(f"profil introuvable : {path}")
+    except ValidationError as exc:
+        lines = [f"profil invalide : {path}"]
+        for err in exc.errors():
+            loc = ".".join(str(x) for x in err["loc"])
+            lines.append(f"  - {loc} : {err['msg']}")
+        raise SystemExit("\n".join(lines))
+    except ValueError as exc:
+        raise SystemExit(f"profil invalide : {exc}")
+
+
+def _setup_logging(job_dir: Path | None, verbose: bool, console: bool = True) -> Path | None:
+    root = logging.getLogger()
+    root.setLevel(logging.DEBUG)
+    for h in list(root.handlers):
+        root.removeHandler(h)
+    logfile = None
+    if job_dir is not None:
+        (job_dir / "logs").mkdir(parents=True, exist_ok=True)
+        logfile = job_dir / "logs" / f"run-{datetime.now():%Y%m%d-%H%M%S}.log"
+        fh = logging.FileHandler(logfile, encoding="utf-8")
+        fh.setLevel(logging.DEBUG if verbose else logging.INFO)
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(name)s : %(message)s"))
+        root.addHandler(fh)
+    if console:
+        ch = logging.StreamHandler(sys.stderr)
+        ch.setLevel(logging.INFO if verbose else logging.WARNING)
+        ch.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+        root.addHandler(ch)
+    for noisy in ("botocore", "boto3", "urllib3", "s3transfer"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+    return logfile
+
+
+def _store(args) -> SecretStore:
+    return SecretStore(args.state_dir)
+
+
+# ---------------------------------------------------------------- run
+def cmd_run(args) -> int:
+    profile = _load_profile(args.profile)
+    job = Job(profile, args.state_dir, store=_store(args))
+    interactive = sys.stdout.isatty() and not args.no_progress
+    logfile = _setup_logging(job.dir, args.verbose, console=True)
+
+    hits = {"n": 0}
+
+    def on_signal(signum, frame):
+        hits["n"] += 1
+        if hits["n"] == 1:
+            print("\narrêt demandé : fin des parts en cours puis sortie (Ctrl-C à nouveau pour forcer)",
+                  file=sys.stderr)
+            job.stop.set()
+        else:
+            os._exit(130)
+
+    previous = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        return _run_job(job, args, interactive, logfile)
+    finally:
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+
+def _run_job(job: Job, args, interactive: bool, logfile) -> int:
+    result_box: dict = {}
+
+    def runner():
+        try:
+            result_box["result"] = job.run(dry_run=args.dry_run, reset=args.reset, retry_failed=args.retry_failed)
+        except BaseException as exc:  # noqa: BLE001
+            result_box["error"] = exc
+
+    t = threading.Thread(target=runner, name="job", daemon=True)
+    t.start()
+    if interactive:
+        _live_progress(job, t)
+    else:
+        last = 0.0
+        while t.is_alive():
+            t.join(1)
+            if time.time() - last >= 30 and job.phase == "copy":
+                print(_status_line(job), flush=True)
+                last = time.time()
+    t.join()
+
+    if "error" in result_box:
+        exc = result_box["error"]
+        if isinstance(exc, JobLocked):
+            print(f"ERREUR : {exc}", file=sys.stderr)
+            return EXIT_LOCKED
+        if isinstance(exc, (TargetMismatch, FileNotFoundError, PermissionError, ValueError, KeyError)):
+            print(f"ERREUR : {exc}", file=sys.stderr)
+            return EXIT_USAGE
+        logging.getLogger("nfs2s3").exception("erreur fatale", exc_info=exc)
+        print(f"ERREUR : {exc}", file=sys.stderr)
+        return EXIT_FAILED
+    res = result_box["result"]
+    _print_summary(job, res, logfile, dry_run=args.dry_run)
+    if res.status == "interrupted":
+        return EXIT_INTERRUPTED
+    return EXIT_OK if res.status == "completed" else EXIT_FAILED
+
+
+def _eta_text(job: Job) -> str:
+    eta = job.eta()
+    if eta is None:
+        return "—"
+    now = datetime.now(eta.tzinfo)
+    if eta.date() == now.date():
+        return eta.strftime("%H:%M")
+    return eta.strftime("%d/%m %H:%M")
+
+
+def _status_line(job: Job) -> str:
+    s = job.stats
+    done = s.progress_bytes
+    pct = (done / job.total_bytes * 100) if job.total_bytes else 100.0
+    nfiles = s.files_done + s.files_skipped
+    return (f"{pct:5.1f} %  {human_size(done)} / {human_size(job.total_bytes)}  "
+            f"fichiers {nfiles}/{job.total_files}  échecs {s.files_failed}  "
+            f"débit {human_speed(job.throughput.rate)}  plafond {human_rate(job.limiter.rate)}  "
+            f"fin estimée {_eta_text(job)}")
+
+
+def _live_progress(job: Job, thread: threading.Thread) -> None:
+    from rich.console import Group
+    from rich.live import Live
+    from rich.progress import BarColumn, Progress, TextColumn
+    from rich.text import Text
+
+    bar = Progress(TextColumn("{task.description}"), BarColumn(bar_width=None),
+                   TextColumn("{task.percentage:>5.1f} %"), expand=True)
+    task = bar.add_task("scan", total=None)
+
+    def render():
+        s = job.stats
+        if job.phase == "scan":
+            ss = job.scan_stats
+            bar.update(task, description="scan", total=None)
+            return Group(bar, Text("parcours de la source…"))
+        if job.phase in ("copy", "finishing", "done"):
+            bar.update(task, description="copie", total=max(job.total_bytes, 1), completed=min(s.progress_bytes, job.total_bytes))
+        lines = [
+            f"{human_size(s.progress_bytes)} / {human_size(job.total_bytes)}   "
+            f"fichiers {s.files_done + s.files_skipped}/{job.total_files}   "
+            f"identiques {s.files_skipped}   échecs {s.files_failed}",
+            f"débit {human_speed(job.throughput.rate)}   plafond actuel {human_rate(job.limiter.rate)}   "
+            f"fin estimée {_eta_text(job)}",
+        ]
+        active = list(s.active.values())[:5]
+        if active:
+            lines.append("en cours : " + ", ".join(a if len(a) < 60 else "…" + a[-57:] for a in active))
+        return Group(bar, Text("\n".join(lines)))
+
+    with Live(render(), refresh_per_second=2, transient=False) as live:
+        while thread.is_alive():
+            thread.join(0.5)
+            live.update(render())
+        live.update(render())
+
+
+def _print_summary(job: Job, res, logfile, dry_run: bool) -> None:
+    c = {k: tuple(v) for k, v in res.counts.items()}
+
+    def cnt(status):
+        n, b = c.get(status, (0, 0))
+        return f"{n} ({human_size(b)})"
+
+    if dry_run:
+        print("simulation : rien n'a été envoyé")
+        print(f"  à copier  : {cnt(J.PENDING)}  + en cours {cnt(J.IN_PROGRESS)} + en échec {cnt(J.FAILED)}")
+        print(f"  déjà faits: {cnt(J.DONE)}  identiques {cnt(J.SKIPPED)}")
+        print(f"  exclus    : {cnt(J.EXCLUDED)}  reportés (min_age) {cnt(J.DEFERRED)}")
+        return
+    status_txt = {"completed": "terminé", "failed": "terminé avec des échecs", "interrupted": "interrompu (reprenable)"}
+    print(f"\n{status_txt.get(res.status, res.status)} en {human_duration(res.seconds)}")
+    if res.error:
+        print(f"  ERREUR : {res.error}")
+    print(f"  envoyés ce lancement : {res.files_done} fichiers, {human_size(res.bytes_sent)}"
+          + (f" (+ {human_size(res.bytes_resumed)} repris)" if res.bytes_resumed else ""))
+    print(f"  déjà identiques sur S3 : {res.files_skipped}")
+    print(f"  état global : copiés {cnt(J.DONE)}, identiques {cnt(J.SKIPPED)}, en échec {cnt(J.FAILED)}, "
+          f"restants {cnt(J.PENDING)}, en cours {cnt(J.IN_PROGRESS)}")
+    if c.get(J.EXCLUDED, (0,))[0] or c.get(J.DEFERRED, (0,))[0]:
+        print(f"  exclus {cnt(J.EXCLUDED)}, reportés (min_age) {cnt(J.DEFERRED)}")
+    if res.files_failed:
+        print(f"  voir les échecs : nfs2s3 failed {job.profile.name}  (relancer : nfs2s3 run <profil> --retry-failed)")
+    print(f"  rapport : {res.report}")
+    if logfile:
+        print(f"  journal : {logfile}")
+
+
+# ---------------------------------------------------------------- autres commandes
+def cmd_status(args) -> int:
+    profile = _load_profile(args.profile)
+    job = Job(profile, args.state_dir, store=_store(args))
+    if not job.journal_path.exists():
+        print("aucun lancement pour cette tâche")
+        return EXIT_OK
+    j = J.Journal(job.journal_path)
+    try:
+        counts = j.counts()
+        if args.json:
+            print(json.dumps({k: {"files": n, "bytes": b} for k, (n, b) in counts.items()}, indent=2))
+            return EXIT_OK
+        labels = [(J.DONE, "copiés"), (J.SKIPPED, "identiques"), (J.PENDING, "à copier"), (J.IN_PROGRESS, "en cours"),
+                  (J.FAILED, "en échec"), (J.DEFERRED, "reportés"), (J.EXCLUDED, "exclus"), (J.VANISHED, "disparus")]
+        for st, label in labels:
+            n, b = counts.get(st, (0, 0))
+            if n:
+                print(f"  {label:12s} {n:>12d}   {human_size(b):>12s}")
+        uploads = j.all_uploads()
+        if uploads:
+            print(f"  uploads multipart ouverts (reprenables) : {len(uploads)}")
+    finally:
+        j.close()
+    return EXIT_OK
+
+
+def cmd_failed(args) -> int:
+    profile = _load_profile(args.profile)
+    job = Job(profile, args.state_dir, store=_store(args))
+    if not job.journal_path.exists():
+        print("aucun lancement pour cette tâche")
+        return EXIT_OK
+    j = J.Journal(job.journal_path)
+    try:
+        rows = j.failed_files(limit=args.limit)
+        for r in rows:
+            print(f"{display_path(r.relpath)}\t{r.error}")
+        if not rows:
+            print("aucun fichier en échec")
+    finally:
+        j.close()
+    return EXIT_OK
+
+
+def cmd_test(args) -> int:
+    from .core.probe import probe
+    from .core.s3client import make_client
+
+    profile = _load_profile(args.profile)
+    _setup_logging(None, args.verbose)
+    try:
+        client = make_client(profile, _store(args))
+    except Exception as exc:  # noqa: BLE001
+        print(f"ERREUR : {exc}", file=sys.stderr)
+        return EXIT_USAGE
+    ok = True
+    for chk in probe(profile, client):
+        mark = "OK " if chk.ok else "ÉCHEC"
+        print(f"[{mark}] {chk.name}" + (f" — {chk.detail}" if chk.detail else ""))
+        ok &= chk.ok
+    return EXIT_OK if ok else EXIT_FAILED
+
+
+def cmd_abort_uploads(args) -> int:
+    from .core.s3client import make_client
+
+    profile = _load_profile(args.profile)
+    job = Job(profile, args.state_dir, store=_store(args))
+    if not job.journal_path.exists():
+        print("aucun lancement pour cette tâche")
+        return EXIT_OK
+    job._acquire_lock()
+    try:
+        j = J.Journal(job.journal_path)
+        client = make_client(profile, _store(args))
+        n = 0
+        for fid, upload_id, key in j.all_uploads():
+            try:
+                client.abort_multipart_upload(Bucket=profile.destination.bucket, Key=key, UploadId=upload_id)
+            except Exception as exc:  # noqa: BLE001
+                print(f"{key} : {exc}", file=sys.stderr)
+            j.drop_upload(fid)
+            j.set_status(fid, J.PENDING)
+            n += 1
+        print(f"{n} upload(s) multipart annulé(s)")
+        j.close()
+    finally:
+        job._release_lock()
+    return EXIT_OK
+
+
+def cmd_profile(args) -> int:
+    if args.action == "init":
+        text = TEMPLATE.format(name=args.name)
+        if args.output:
+            if os.path.exists(args.output) and not args.force:
+                raise SystemExit(f"{args.output} existe déjà (--force pour écraser)")
+            Path(args.output).write_text(text, encoding="utf-8")
+            print(f"profil écrit : {args.output}")
+        else:
+            print(text, end="")
+        return EXIT_OK
+    profile = _load_profile(args.file)
+    if args.action == "validate":
+        print(f"profil valide : {profile.name}")
+        return EXIT_OK
+    if args.action == "export":
+        out = profile.to_yaml()
+        if args.output:
+            Path(args.output).write_text(out, encoding="utf-8")
+            print(f"profil exporté : {args.output}")
+        else:
+            print(out, end="")
+        return EXIT_OK
+    return EXIT_USAGE
+
+
+def cmd_secret(args) -> int:
+    store = _store(args)
+    if args.action == "list":
+        for n in store.names():
+            print(n)
+        return EXIT_OK
+    if args.action == "delete":
+        store.delete(args.name)
+        print(f"secret supprimé : {args.name}")
+        return EXIT_OK
+    if args.action == "set":
+        if args.proxy:
+            user = args.username or input("utilisateur proxy : ")
+            pwd = os.environ.get("NFS2S3_SECRET_VALUE") or getpass.getpass("mot de passe proxy : ")
+            store.set(args.name, {"username": user, "password": pwd})
+        else:
+            ak = args.access_key or input("access key : ")
+            sk = os.environ.get("NFS2S3_SECRET_VALUE") or getpass.getpass("secret key : ")
+            store.set(args.name, {"access_key": ak, "secret_key": sk})
+        print(f"secret enregistré : {args.name} (chiffré dans {store.store_file})")
+        return EXIT_OK
+    return EXIT_USAGE
+
+
+# ---------------------------------------------------------------- parseur
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="nfs2s3", description="Migration robuste de fichiers vers S3.")
+    p.add_argument("--version", action="version", version=f"nfs2s3 {__version__}")
+    p.add_argument("--state-dir", default=str(default_state_dir()),
+                   help="répertoire d'état : journaux, rapports, secrets (défaut : %(default)s)")
+    p.add_argument("-v", "--verbose", action="store_true", help="journal détaillé")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    r = sub.add_parser("run", help="lancer ou reprendre une copie")
+    r.add_argument("profile")
+    r.add_argument("-n", "--dry-run", action="store_true", help="scanner seulement, ne rien envoyer")
+    r.add_argument("--retry-failed", action="store_true", help="remettre les échecs à zéro avant de lancer")
+    r.add_argument("--reset", action="store_true", help="oublier l'état de la tâche et repartir de zéro")
+    r.add_argument("--no-progress", action="store_true", help="pas de barre de progression (une ligne / 30 s)")
+    r.set_defaults(func=cmd_run)
+
+    s = sub.add_parser("status", help="état de la tâche")
+    s.add_argument("profile")
+    s.add_argument("--json", action="store_true")
+    s.set_defaults(func=cmd_status)
+
+    f = sub.add_parser("failed", help="lister les fichiers en échec")
+    f.add_argument("profile")
+    f.add_argument("--limit", type=int, default=None)
+    f.set_defaults(func=cmd_failed)
+
+    t = sub.add_parser("test", help="tester la source, la connexion S3 et le proxy")
+    t.add_argument("profile")
+    t.set_defaults(func=cmd_test)
+
+    a = sub.add_parser("abort-uploads", help="annuler les uploads multipart ouverts de la tâche")
+    a.add_argument("profile")
+    a.set_defaults(func=cmd_abort_uploads)
+
+    pr = sub.add_parser("profile", help="créer, valider, exporter un profil")
+    prs = pr.add_subparsers(dest="action", required=True)
+    pi = prs.add_parser("init", help="écrire un profil modèle")
+    pi.add_argument("name")
+    pi.add_argument("-o", "--output")
+    pi.add_argument("--force", action="store_true")
+    pv = prs.add_parser("validate")
+    pv.add_argument("file")
+    pe = prs.add_parser("export", help="réécrire le profil normalisé (sans secret)")
+    pe.add_argument("file")
+    pe.add_argument("-o", "--output")
+    pr.set_defaults(func=cmd_profile)
+
+    se = sub.add_parser("secret", help="gérer les secrets chiffrés")
+    ses = se.add_subparsers(dest="action", required=True)
+    ss = ses.add_parser("set")
+    ss.add_argument("name")
+    kind = ss.add_mutually_exclusive_group()
+    kind.add_argument("--s3", action="store_true", help="paire de clés S3 (défaut)")
+    kind.add_argument("--proxy", action="store_true", help="identifiant proxy")
+    ss.add_argument("--access-key")
+    ss.add_argument("--username")
+    ses.add_parser("list")
+    sd = ses.add_parser("delete")
+    sd.add_argument("name")
+    se.set_defaults(func=cmd_secret)
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        return args.func(args)
+    except SystemExit:
+        raise
+    except (KeyError, FileNotFoundError, PermissionError, ValueError) as exc:
+        print(f"ERREUR : {exc}", file=sys.stderr)
+        return EXIT_USAGE
+
+
+if __name__ == "__main__":
+    sys.exit(main())

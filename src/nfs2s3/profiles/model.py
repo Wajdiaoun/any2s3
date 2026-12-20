@@ -1,0 +1,254 @@
+"""Profil de copie : description complète, portable et sans secret d'une migration.
+
+Les annotations utilisent typing.Optional/List pour rester compatibles Python 3.9
+(Python par défaut de RHEL 9).
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from typing import List, Literal, Optional
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from ..units import parse_duration, parse_rate, parse_size
+
+PROFILE_VERSION = 1
+DAY_NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+_DAY_ALIASES = {
+    "lun": "mon", "mar": "tue", "mer": "wed", "jeu": "thu", "ven": "fri", "sam": "sat", "dim": "sun",
+}
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$|^24:00$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+def expand_days(spec: List[str]) -> List[int]:
+    """['mon-fri', 'sun'] -> [0, 1, 2, 3, 4, 6]."""
+    out: List[int] = []
+    for item in spec:
+        for token in str(item).lower().replace(" ", "").split(","):
+            if not token:
+                continue
+            if token in ("all", "tous", "*"):
+                out.extend(range(7))
+                continue
+            if "-" in token:
+                a, b = token.split("-", 1)
+                ia, ib = _day_index(a), _day_index(b)
+                i = ia
+                while True:
+                    out.append(i)
+                    if i == ib:
+                        break
+                    i = (i + 1) % 7
+            else:
+                out.append(_day_index(token))
+    return sorted(set(out))
+
+
+def _day_index(token: str) -> int:
+    token = _DAY_ALIASES.get(token[:3], token[:3])
+    if token not in DAY_NAMES:
+        raise ValueError(f"jour inconnu : {token!r} (mon..sun ou lun..dim)")
+    return DAY_NAMES.index(token)
+
+
+class _Strict(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+
+
+class Source(_Strict):
+    path: str
+    follow_symlinks: bool = False
+    min_age: Optional[str] = None
+    exclude: List[str] = Field(default_factory=list)
+
+    @field_validator("min_age")
+    @classmethod
+    def _check_age(cls, v):
+        if v is not None:
+            parse_duration(v)
+        return v
+
+    @property
+    def min_age_seconds(self) -> float:
+        return parse_duration(self.min_age) if self.min_age else 0.0
+
+
+class Destination(_Strict):
+    endpoint: Optional[str] = None
+    region: str = "us-east-1"
+    bucket: str
+    prefix: str = ""
+    credentials: Optional[str] = None  # "ref:<nom>", "env" ou absent (chaîne boto3 par défaut)
+    storage_class: Optional[str] = None
+    addressing_style: Literal["path", "virtual", "auto"] = "path"
+    verify_tls: bool = True
+    ca_bundle: Optional[str] = None
+
+    @field_validator("bucket")
+    @classmethod
+    def _check_bucket(cls, v):
+        if not re.fullmatch(r"[a-z0-9][a-z0-9.\-_]{1,254}", v):
+            raise ValueError(f"nom de bucket invalide : {v!r}")
+        return v
+
+    @field_validator("prefix")
+    @classmethod
+    def _check_prefix(cls, v):
+        v = v.lstrip("/")
+        if v and not v.endswith("/"):
+            v += "/"
+        return v
+
+    @field_validator("credentials")
+    @classmethod
+    def _check_creds(cls, v):
+        if v is not None and v != "env" and not v.startswith("ref:"):
+            raise ValueError("credentials doit valoir 'env', 'ref:<nom>' ou être absent")
+        return v
+
+
+class Network(_Strict):
+    proxy: Optional[str] = None
+    proxy_credentials: Optional[str] = None
+    no_proxy: List[str] = Field(default_factory=list)
+    connect_timeout: float = 30
+    read_timeout: float = 120
+
+    @field_validator("proxy_credentials")
+    @classmethod
+    def _check_creds(cls, v):
+        if v is not None and not v.startswith("ref:"):
+            raise ValueError("proxy_credentials doit valoir 'ref:<nom>'")
+        return v
+
+
+class Copy(_Strict):
+    workers: int = Field(8, ge=1, le=256)
+    part_concurrency: int = Field(4, ge=1, le=64)
+    part_size: str = "64MiB"
+    multipart_threshold: str = "64MiB"
+    max_part_size: str = "5GiB"
+    max_parts: int = Field(10000, ge=1, le=10000)
+    max_object_size: str = "5TiB"
+    memory_budget: str = "1GiB"
+    verify: Literal["none", "size", "sha256", "download"] = "sha256"
+    overwrite: Literal["never", "if-different", "always"] = "if-different"
+    rate: Optional[str] = None
+    preserve_metadata: bool = True
+    check_etag: bool = True
+    retries: int = Field(5, ge=0, le=50)
+
+    @field_validator("part_size", "multipart_threshold", "max_part_size", "max_object_size", "memory_budget")
+    @classmethod
+    def _check_size(cls, v):
+        parse_size(v)
+        return v
+
+    @field_validator("rate")
+    @classmethod
+    def _check_rate(cls, v):
+        if v is not None:
+            parse_rate(v)
+        return v
+
+    @model_validator(mode="after")
+    def _coherence(self):
+        five_mib = 5 * 1024 * 1024
+        if parse_size(self.part_size) < five_mib:
+            raise ValueError("part_size doit faire au moins 5MiB (minimum S3)")
+        if parse_size(self.max_part_size) < parse_size(self.part_size):
+            raise ValueError("max_part_size doit être >= part_size")
+        if parse_size(self.memory_budget) < parse_size(self.part_size):
+            raise ValueError("memory_budget doit être >= part_size")
+        if parse_size(self.multipart_threshold) > parse_size(self.memory_budget):
+            raise ValueError("multipart_threshold doit être <= memory_budget")
+        if parse_size(self.multipart_threshold) < 1:
+            raise ValueError("multipart_threshold doit être > 0")
+        return self
+
+
+class Window(_Strict):
+    days: List[str]
+    from_: str = Field(alias="from")
+    to: str
+    rate: str
+
+    @field_validator("days")
+    @classmethod
+    def _check_days(cls, v):
+        if not expand_days(v):
+            raise ValueError("au moins un jour est requis")
+        return v
+
+    @field_validator("from_", "to")
+    @classmethod
+    def _check_time(cls, v):
+        if not _TIME_RE.match(v):
+            raise ValueError(f"heure invalide : {v!r} (format HH:MM)")
+        return v
+
+    @field_validator("rate")
+    @classmethod
+    def _check_rate(cls, v):
+        parse_rate(v)
+        return v
+
+
+class Schedule(_Strict):
+    timezone: str = "Europe/Paris"
+    windows: List[Window] = Field(default_factory=list)
+
+    @field_validator("timezone")
+    @classmethod
+    def _check_tz(cls, v):
+        from zoneinfo import ZoneInfo
+
+        try:
+            ZoneInfo(v)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"fuseau horaire inconnu : {v!r}") from exc
+        return v
+
+
+class Profile(_Strict):
+    version: int = PROFILE_VERSION
+    name: str
+    source: Source
+    destination: Destination
+    network: Network = Field(default_factory=Network)
+    copy_: Copy = Field(default_factory=Copy, alias="copy")
+    schedule: Schedule = Field(default_factory=Schedule)
+
+    @field_validator("version")
+    @classmethod
+    def _check_version(cls, v):
+        if v > PROFILE_VERSION:
+            raise ValueError(f"profil en version {v}, cet outil ne connaît que la version {PROFILE_VERSION}")
+        return v
+
+    @field_validator("name")
+    @classmethod
+    def _check_name(cls, v):
+        if not _NAME_RE.match(v):
+            raise ValueError("name : lettres, chiffres, . _ - (64 caractères max)")
+        return v
+
+    # --- import / export -------------------------------------------------
+    @classmethod
+    def load(cls, path: str | Path) -> "Profile":
+        with open(path, encoding="utf-8") as fh:
+            data = yaml.safe_load(fh)
+        if not isinstance(data, dict):
+            raise ValueError(f"{path} : le profil doit être un objet YAML")
+        return cls.model_validate(data)
+
+    def to_yaml(self) -> str:
+        data = self.model_dump(by_alias=True, exclude_none=True)
+        return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
+
+    def save(self, path: str | Path) -> None:
+        Path(path).write_text(self.to_yaml(), encoding="utf-8")
