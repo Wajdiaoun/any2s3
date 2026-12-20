@@ -93,7 +93,9 @@ def test_full_journey(live_server, s3):
         dialog.get_by_role("button", name="Choisir ce répertoire").click()
         pw.expect(page.get_by_label("Répertoire source (sur ce serveur)")).to_have_value(str(src))
         page.get_by_label("Ignorer les fichiers modifiés depuis moins de").fill("")
-        page.get_by_label("Endpoint").fill(endpoint)
+        from ..conftest import free_port
+
+        page.get_by_label("Endpoint").fill(f"http://127.0.0.1:{free_port()}")   # d'abord une mauvaise adresse
         page.get_by_label("Bucket").fill(bucket)
         page.get_by_label("Préfixe").fill("ui/")
         page.get_by_label("Identifiants").select_option("env")
@@ -102,10 +104,20 @@ def test_full_journey(live_server, s3):
         page.get_by_role("button", name="Enregistrer").click()
         pw.expect(page.get_by_text("greater than or equal to 1")).to_be_visible()  # erreur sous le champ
         page.get_by_label("Fichiers en parallèle").fill("4")
+        page.get_by_label("Niveau du journal d'activité").select_option("files")
+        # test de connexion : port fermé, réponse en quelques secondes avec un conseil
+        t0 = time.time()
         page.get_by_role("button", name="Tester").click()
-        checks = page.locator("ul.checks li")
-        pw.expect(checks.first).to_be_visible(timeout=20000)
-        assert page.get_by_role("img", name="Échec").count() == 0, page.locator("ul.checks").inner_text()
+        pw.expect(page.get_by_text("1 problème à corriger")).to_be_visible(timeout=15000)
+        assert time.time() - t0 < 12
+        pw.expect(page.locator("ul.probe li.fail")).to_contain_text("fermé")
+        pw.expect(page.locator("ul.probe li.fail .advice")).to_contain_text("nfs2s3 lui-même")
+        shot(page, "02a-test-echec")
+        page.get_by_label("Endpoint").fill(endpoint)
+        page.get_by_role("button", name="Relancer le test").click()
+        pw.expect(page.get_by_text("Tout est prêt", exact=False)).to_be_visible(timeout=20000)
+        assert page.locator("ul.probe li.fail").count() == 0, page.locator("ul.probe").inner_text()
+        pw.expect(page.locator("ul.probe li.ok")).to_have_count(9)
         shot(page, "02-profil")
 
         # lancement de la copie
@@ -116,6 +128,45 @@ def test_full_journey(live_server, s3):
         shot(page, "03-tache")
         keys = [o["Key"] for o in s3.list_objects_v2(Bucket=bucket, Prefix="ui/")["Contents"]]
         assert len(keys) == 31
+        pw.expect(page.get_by_role("heading", name="Dernier lancement")).to_be_visible()
+
+        # fichiers avec heure de copie, recherche
+        page.get_by_role("tab", name="Fichiers").click()
+        pw.expect(page.get_by_role("row", name="video.bin")).to_contain_text("copié")
+        page.get_by_label("Rechercher dans les chemins").fill("f1")
+        pw.expect(page.locator("table.t tbody tr")).to_have_count(11)   # f1, f10..f19
+        shot(page, "03b-fichiers")
+        # journal d'activité : une ligne par fichier (niveau « Détaillé »)
+        page.get_by_role("tab", name="Journal d'activité").click()
+        pw.expect(page.locator(".logview")).to_contain_text("copié : video.bin")
+        pw.expect(page.locator(".logview")).to_contain_text("fin : terminé")
+        assert page.locator(".logview > div").nth(1).bounding_box()["height"] < 40   # une ligne = une ligne
+        shot(page, "03c-journal")
+        # historique des lancements
+        page.get_by_role("tab", name="Historique").click()
+        page.get_by_role("button", name="Détail").first.click()
+        pw.expect(page.get_by_text("Lancement du", exact=False)).to_be_visible()
+        shot(page, "03d-historique")
+        page.get_by_role("tab", name="Suivi").click()
+
+        # destination modifiée après une copie : la question est posée
+        prof = page.request.get(f"{base}/api/profiles/projets").json()
+        prof["destination"]["prefix"] = "ui2/"
+        assert page.request.put(f"{base}/api/profiles/projets", data=prof, headers={"X-Requested-With": "nfs2s3"}).ok
+        page.reload()
+        page.get_by_role("button", name="Lancer / reprendre").click()
+        dlg = page.get_by_role("dialog")
+        pw.expect(dlg).to_contain_text("31 fichier(s)")
+        pw.expect(dlg.locator("tr.changed")).to_contain_text("ui2/")
+        assert dlg.get_by_role("button", name="Garder le suivi et lancer").count() == 0   # préfixe : pas proposé
+        shot(page, "03e-destination-modifiee")
+        dlg.get_by_role("button", name="Repartir de zéro et lancer").click()
+        pw.expect(page.get_by_text("Suivi remis à zéro", exact=False)).to_be_visible()
+        t0 = time.time()
+        while s3.list_objects_v2(Bucket=bucket, Prefix="ui2/").get("KeyCount", 0) < 31:
+            assert time.time() - t0 < 60
+            time.sleep(0.3)
+        pw.expect(page.locator(".status").first).to_have_text("Terminée", timeout=60000)
 
         # tableau de bord
         page.get_by_role("link", name="Tableau de bord").first.click()
@@ -198,7 +249,15 @@ def test_pause_resume_stop_from_ui(live_server):
         page.get_by_role("button", name="Lancer").click()
         pw.expect(page.get_by_role("button", name="Pause")).to_be_visible(timeout=15000)
         pw.expect(page.locator(".status").first).to_have_text("Bridée")
+        pw.expect(page.locator("ul.activity")).to_contain_text("envoi", timeout=15000)
+        pw.expect(page.locator(".stepper .now")).to_contain_text("Copie")
+        pw.expect(page.get_by_text("Débit actuel")).to_be_visible()
+        time.sleep(4)   # quelques points de courbe
         shot(page, "08-tache-en-cours")
+        page.get_by_role("link", name="Tableau de bord").first.click()
+        pw.expect(page.get_by_role("row", name="lent")).to_contain_text("copie :")
+        shot(page, "09-tableau-de-bord-en-cours")
+        page.goto(f"{base}/jobs/lent")
         page.get_by_role("button", name="Pause").click()
         pw.expect(page.locator(".status").first).to_have_text("En pause")
         page.get_by_role("button", name="Reprendre").click()

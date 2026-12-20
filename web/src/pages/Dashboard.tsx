@@ -1,8 +1,27 @@
 import { Link } from "react-router-dom";
 import { ProfileSummary } from "../api";
 import { can, useMe } from "../App";
-import { Bar, Icon, Status, usePoll } from "../components/ui";
-import { int, limit, pct, size, speed, when } from "../format";
+import { JobState } from "../api";
+import { Bar, Icon, Sparkline, Status, usePoll } from "../components/ui";
+import { ago, dur, int, limit, pct, perSec, size, speed, when } from "../format";
+
+/** Une ligne qui dit ce que fait la tâche en ce moment. */
+function nowLine(j: JobState): string {
+  if (j.paused) return "en pause (demandée)";
+  switch (j.phase) {
+    case "init":
+    case "connect": return "connexion au S3…";
+    case "scan": return j.scan ? `scan : ${int(j.scan.files)} fichiers trouvés (${size(j.scan.bytes)})` : "scan de la source…";
+    case "prepare": return "reprise des envois interrompus…";
+    case "finishing": return "fin des envois en cours…";
+    case "copy": {
+      if (j.rate_limit === 0) return "pause planifiée (planning)";
+      const done = (j.files_done || 0) + (j.files_skipped || 0);
+      return `copie : ${int(done)} / ${int(j.total_files)} fichiers · ${int(j.files_active)} en cours`;
+    }
+    default: return j.phase_label || "";
+  }
+}
 
 export default function Dashboard() {
   const me = useMe();
@@ -10,6 +29,7 @@ export default function Dashboard() {
   const list = (data || []).filter((p) => !p.invalid);
   const running = list.filter((p) => p.job?.running);
   const throughput = running.reduce((s, p) => s + (p.job?.throughput || 0), 0);
+  const filesRate = running.reduce((s, p) => s + (p.job?.files_rate || 0), 0);
   const remaining = running.reduce((s, p) => s + Math.max(0, (p.job?.total_bytes || 0) - (p.job?.progress_bytes || 0)), 0);
   const failed = list.reduce((s, p) => s + (p.job?.counts?.failed?.files || 0), 0);
   const failedJobs = list.filter((p) => (p.job?.counts?.failed?.files || 0) > 0).length;
@@ -21,7 +41,7 @@ export default function Dashboard() {
       <header className="page-head">
         <div>
           <h1>Tableau de bord</h1>
-          <p>{list.length} tâche{list.length > 1 ? "s" : ""} · actualisé toutes les 2 secondes</p>
+          <p>{list.length} tâche{list.length > 1 ? "s" : ""} · actualisé toutes les 2 secondes · débit mesuré en continu</p>
         </div>
         {can(me, "operator") && (
           <div className="btn-row">
@@ -41,7 +61,7 @@ export default function Dashboard() {
         <div className="card" style={{ gap: 4 }}>
           <div className="kpi-label">Débit total</div>
           <div className="kpi-value">{speed(throughput).split(" ")[0]} <small>{speed(throughput).split(" ").slice(1).join(" ")}</small></div>
-          <div className="muted" style={{ fontSize: 13 }}>toutes tâches confondues</div>
+          <div className="muted" style={{ fontSize: 13 }}>{running.length ? perSec(filesRate) : "toutes tâches confondues"}</div>
         </div>
         <div className="card" style={{ gap: 4 }}>
           <div className="kpi-label">Reste à copier</div>
@@ -82,7 +102,8 @@ export default function Dashboard() {
                 {sorted.map((p) => {
                   const j = p.job;
                   const done = j?.counts?.done, skipped = j?.counts?.skipped;
-                  const p100 = j?.running ? pct(j.progress_bytes, j.total_bytes) : null;
+                  const copying = j?.running && (j.phase === "copy" || j.phase === "finishing");
+                  const p100 = copying ? pct(j?.progress_bytes, j?.total_bytes) : null;
                   return (
                     <tr key={p.name}>
                       <th scope="row">
@@ -90,23 +111,35 @@ export default function Dashboard() {
                         <div className="mono muted" style={{ marginTop: 3 }}>{p.source} → {p.bucket}/{p.prefix}</div>
                       </th>
                       <td>
-                        {p100 !== null ? (
+                        {j?.running ? (
                           <>
-                            <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                              <div style={{ flex: 1 }}><Bar value={p100} /></div>
-                              <span style={{ fontSize: 13, fontWeight: 600, minWidth: 46 }}>{Math.floor(p100)} %</span>
-                            </div>
-                            <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>{size(j?.progress_bytes)} / {size(j?.total_bytes)}</div>
+                            {p100 !== null && (
+                              <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                                <div style={{ flex: 1 }}><Bar value={p100} /></div>
+                                <span style={{ fontSize: 13, fontWeight: 600, minWidth: 46 }}>{Math.floor(p100)} %</span>
+                              </div>
+                            )}
+                            <div style={{ fontSize: 12, marginTop: 4 }}>{nowLine(j)}</div>
+                            {p100 !== null && <div className="muted" style={{ fontSize: 12 }}>{size(j.progress_bytes)} / {size(j.total_bytes)}</div>}
                           </>
                         ) : (
                           <span className="muted" style={{ fontSize: 13 }}>
                             {done || skipped ? `${int((done?.files || 0) + (skipped?.files || 0))} fichiers copiés (${size((done?.bytes || 0) + (skipped?.bytes || 0))})` : "—"}
+                            {j?.result?.avg_bps ? <div style={{ fontSize: 12 }}>dernier lancement : {dur(j.result.seconds)}, moyenne {speed(j.result.avg_bps)}</div> : null}
                           </span>
                         )}
                       </td>
-                      <td>{j?.running ? speed(j.throughput) : "—"}<div className="muted" style={{ fontSize: 12 }}>{j?.running ? `plafond ${limit(j.rate_limit)}` : ""}</div></td>
-                      <td>{j?.running ? when(j.eta) : j?.last_run ? `fini ${when(j.last_run)}` : "—"}</td>
-                      <td>{j && <Status status={j.status} />}</td>
+                      <td>
+                        {j?.running ? (
+                          <>
+                            <div style={{ fontWeight: 600 }}>{speed(j.throughput)}</div>
+                            <Sparkline points={j.spark || []} />
+                            <div className="muted" style={{ fontSize: 12 }}>moy. {speed(j.throughput_avg)} · plafond {limit(j.rate_limit)}</div>
+                          </>
+                        ) : "—"}
+                      </td>
+                      <td>{j?.running ? (copying ? when(j.eta) : "après le scan") : j?.last_run ? `fini ${when(j.last_run)}` : "—"}</td>
+                      <td>{j && <Status status={j.status} />}{j?.running && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>activité {ago(j.last_activity)}</div>}</td>
                       <td><Link to={`/jobs/${p.name}`} style={{ fontWeight: 600, fontSize: 13 }}>Ouvrir</Link></td>
                     </tr>
                   );

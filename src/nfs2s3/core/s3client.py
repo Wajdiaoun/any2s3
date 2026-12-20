@@ -69,14 +69,17 @@ def proxy_for(profile: Profile, store: SecretStore) -> str | None:
     return _proxy_url(net.proxy, resolve_proxy_credentials(net.proxy_credentials, store))
 
 
-def make_client(profile: Profile, store: SecretStore, *, max_connections: int | None = None):
+def make_client(profile: Profile, store: SecretStore, *, max_connections: int | None = None,
+                connect_timeout: float | None = None, read_timeout: float | None = None,
+                max_attempts: int | None = None):
+    """Client S3 du profil. Les délais et essais peuvent être raccourcis (test de connexion)."""
     dest, net, cp = profile.destination, profile.network, profile.copy_
     proxy = proxy_for(profile, store)
     kwargs = dict(
         region_name=dest.region,
-        connect_timeout=net.connect_timeout,
-        read_timeout=net.read_timeout,
-        retries={"mode": "standard", "max_attempts": cp.retries + 1},
+        connect_timeout=connect_timeout or net.connect_timeout,
+        read_timeout=read_timeout or net.read_timeout,
+        retries={"mode": "standard", "max_attempts": max_attempts or (cp.retries + 1)},
         max_pool_connections=max_connections or (cp.workers * cp.part_concurrency + 8),
         # Content-MD5 garantit l'intégrité de chaque envoi ; inutile de relire le corps pour le signer.
         s3={"addressing_style": dest.addressing_style, "payload_signing_enabled": False},

@@ -33,11 +33,14 @@ from botocore.exceptions import (
     ConnectTimeoutError,
 )
 
+from ..units import human_size as _hs
 from . import journal as J
+from .fsmeta import birth_time_ns
 from .keys import display_path
 from .ratelimit import MemoryBudget, RateLimiter, ThrottledReader
 
 log = logging.getLogger(__name__)
+files_log = logging.getLogger("nfs2s3.files")   # une ligne par fichier (niveau de journal « files »)
 
 MIB = 1024 * 1024
 READ_CHUNK = 8 * MIB
@@ -80,8 +83,39 @@ class TransferConfig:
     pool_size: int = 32         # parts envoyées en parallèle, tous fichiers confondus
 
 
+STEP_LABELS = {
+    "start": "préparation",
+    "wait": "en attente (pause, planning ou mémoire)",
+    "compare": "comparaison avec l'objet S3",
+    "hash": "calcul de l'empreinte SHA-256",
+    "read": "lecture",
+    "send": "envoi",
+    "assemble": "assemblage des parts",
+    "verify": "vérification sur S3",
+}
+
+
+class FileActivity:
+    """Ce que fait un worker sur un fichier, pour l'affichage en direct."""
+
+    __slots__ = ("path", "size", "step", "done", "total", "parts_total", "parts_done", "started", "step_started", "sent")
+
+    def __init__(self, path: str, size: int):
+        self.path, self.size = path, size
+        self.sent = 0
+        self.step, self.done, self.total = "start", 0, 0
+        self.parts_total = self.parts_done = 0
+        self.started = self.step_started = time.time()
+
+    def as_dict(self) -> dict:
+        now = time.time()
+        return {"path": self.path, "size": self.size, "step": self.step, "step_label": STEP_LABELS.get(self.step, self.step),
+                "done": self.done, "total": self.total, "parts_total": self.parts_total, "parts_done": self.parts_done,
+                "seconds": round(now - self.started, 1), "step_seconds": round(now - self.step_started, 1)}
+
+
 class Stats:
-    """Compteurs partagés par les workers (progression, débit, heure de fin)."""
+    """Compteurs partagés par les workers (progression, débit, heure de fin, activité en direct)."""
 
     def __init__(self):
         self._lock = threading.Lock()
@@ -91,35 +125,98 @@ class Stats:
         self.files_done = 0
         self.files_skipped = 0
         self.files_failed = 0
-        self.active: dict[int, str] = {}
+        self.files: dict[int, FileActivity] = {}
         self.inflight: dict[int, int] = {}   # octets confirmés des fichiers en cours
         self.net_failures_in_a_row = 0       # coupe-circuit : S3 injoignable
+        self.last_event = time.time()        # dernière activité (preuve de vie affichée)
+
+    @property
+    def active(self) -> dict[int, str]:
+        with self._lock:
+            return {fid: a.path for fid, a in self.files.items()}
+
+    @property
+    def files_finished(self) -> int:
+        return self.files_done + self.files_skipped + self.files_failed
 
     @property
     def progress_bytes(self) -> int:
+        """Octets terminés + parts confirmées des fichiers en cours (sert à l'heure de fin)."""
         with self._lock:
             return self.bytes_done + sum(self.inflight.values())
+
+    @property
+    def progress_live(self) -> int:
+        """Pour l'affichage : compte aussi ce qui est parti sur le réseau sans être encore confirmé."""
+        with self._lock:
+            live = 0
+            for fid, a in self.files.items():
+                confirmed = self.inflight.get(fid, 0)
+                live += min(a.size, max(confirmed, a.sent))
+            return self.bytes_done + live
 
     def file_progress(self, fid: int, n: int) -> None:
         with self._lock:
             self.inflight[fid] = self.inflight.get(fid, 0) + n
+            self.last_event = time.time()
 
     def add_sent(self, n: int) -> None:
         with self._lock:
             self.bytes_sent += n
+            self.last_event = time.time()
+
+    def sent(self, fid: int, n: int) -> None:
+        """Octets partis sur le réseau pour ce fichier (débit global et avancement du fichier)."""
+        with self._lock:
+            self.bytes_sent += n
+            a = self.files.get(fid)
+            if a is not None:
+                a.done += n
+                a.sent += n
+            self.last_event = time.time()
 
     def add(self, **kw) -> None:
         with self._lock:
             for k, v in kw.items():
                 setattr(self, k, getattr(self, k) + v)
+            self.last_event = time.time()
 
-    def set_active(self, fid: int, name: str | None) -> None:
+    def set_active(self, fid: int, name: str | None, size: int = 0) -> None:
         with self._lock:
             if name is None:
-                self.active.pop(fid, None)
+                self.files.pop(fid, None)
                 self.inflight.pop(fid, None)
             else:
-                self.active[fid] = name
+                self.files[fid] = FileActivity(name, size)
+            self.last_event = time.time()
+
+    def step(self, fid: int, step: str, *, total: int = 0, done: int = 0, parts_total: int = 0,
+             parts_done: int = 0) -> None:
+        with self._lock:
+            a = self.files.get(fid)
+            if a is None:
+                return
+            a.step, a.total, a.done = step, total, done
+            a.parts_total, a.parts_done = parts_total, parts_done
+            a.step_started = self.last_event = time.time()
+
+    def advance(self, fid: int, n: int) -> None:
+        with self._lock:
+            a = self.files.get(fid)
+            if a is not None:
+                a.done += n
+            self.last_event = time.time()
+
+    def part_finished(self, fid: int) -> None:
+        with self._lock:
+            a = self.files.get(fid)
+            if a is not None:
+                a.parts_done += 1
+
+    def activity(self, limit: int = 30) -> list[dict]:
+        with self._lock:
+            items = sorted(self.files.values(), key=lambda a: a.started)[:limit]
+            return [a.as_dict() for a in items]
 
 
 def plan_part_size(size: int, cfg: TransferConfig) -> int:
@@ -207,7 +304,7 @@ def _pread_exact(fd: int, length: int, offset: int) -> bytearray:
 
 class Uploader:
     def __init__(self, client, bucket: str, jrnl: J.Journal, cfg: TransferConfig, limiter: RateLimiter,
-                 budget: MemoryBudget, stats: Stats, stop: threading.Event):
+                 budget: MemoryBudget, stats: Stats, stop: threading.Event, tag: str = ""):
         self.s3 = client
         self.bucket = bucket
         self.j = jrnl
@@ -216,7 +313,8 @@ class Uploader:
         self.budget = budget
         self.stats = stats
         self.stop = stop
-        self._parts_pool = ThreadPoolExecutor(max_workers=max(1, cfg.pool_size), thread_name_prefix="part")
+        self._parts_pool = ThreadPoolExecutor(max_workers=max(1, cfg.pool_size), thread_name_prefix=f"{tag}part")
+        self._started: dict[int, float] = {}
 
     def close(self) -> None:
         self._parts_pool.shutdown(wait=True)
@@ -246,42 +344,44 @@ class Uploader:
     def upload(self, row: J.FileRow, path: bytes) -> str:
         """Copie un fichier. Renvoie le statut final (done, skipped, failed) ou lève Interrupted."""
         name = display_path(row.relpath)
-        self.stats.set_active(row.id, name)
+        self.stats.set_active(row.id, name, row.size)
+        t0 = time.time()
+        self._started[row.id] = t0
+
+        def failed(msg: str) -> str:
+            self.j.set_status(row.id, J.FAILED, msg, attempt=True, started=t0)
+            log.error("%s : %s", name, msg)
+            self.stats.add(files_failed=1)
+            return J.FAILED
+
         try:
             status = self._upload(row, path)
             with self.stats._lock:
                 self.stats.net_failures_in_a_row = 0
+            secs = max(time.time() - t0, 1e-6)
+            if status == J.DONE:
+                files_log.info("copié : %s (%s en %.1f s, %s/s)", name, _hs(row.size), secs, _hs(row.size / secs))
+            else:
+                files_log.info("identique sur S3, non renvoyé : %s (%s)", name, _hs(row.size))
             return status
         except Interrupted:
             raise
         except TransferError as exc:
-            self.j.set_status(row.id, J.FAILED, str(exc), attempt=True)
-            log.error("%s : %s", name, exc)
-            self.stats.add(files_failed=1)
-            return J.FAILED
+            return failed(str(exc))
         except UploadLost as exc:
             self.j.drop_upload(row.id)
-            self.j.set_status(row.id, J.FAILED, f"upload multipart perdu côté S3, à reprendre : {exc}", attempt=True)
-            self.stats.add(files_failed=1)
-            return J.FAILED
+            return failed(f"upload multipart perdu côté S3, à reprendre : {exc}")
         except OSError as exc:
             if isinstance(exc, (ConnectionError, TimeoutError)):
-                msg = f"réseau : {describe(exc)}"
                 self.stats.add(net_failures_in_a_row=1)
-            else:
-                msg = f"lecture source : {exc.strerror or exc}"
-            self.j.set_status(row.id, J.FAILED, msg, attempt=True)
-            log.error("%s : %s", name, msg)
-            self.stats.add(files_failed=1)
-            return J.FAILED
+                return failed(f"réseau : {describe(exc)}")
+            return failed(f"lecture source : {exc.strerror or exc}")
         except Exception as exc:  # noqa: BLE001
-            self.j.set_status(row.id, J.FAILED, describe(exc), attempt=True)
-            log.error("%s : %s", name, describe(exc))
-            self.stats.add(files_failed=1)
             if is_retriable(exc):
                 self.stats.add(net_failures_in_a_row=1)
-            return J.FAILED
+            return failed(describe(exc))
         finally:
+            self._started.pop(row.id, None)
             self.stats.set_active(row.id, None)
 
     def _upload(self, row: J.FileRow, path: bytes) -> str:
@@ -292,27 +392,29 @@ class Uploader:
         if row.size > cfg.max_object_size:
             plan_part_size(row.size, cfg)  # lève TooLarge avec un message clair
 
+        t0 = self._started.get(row.id)
         upload = self.j.get_upload(row.id)
         if upload is None and cfg.overwrite != "always":
+            self.stats.step(row.id, "compare")
             verdict = self._compare_existing(row)
             if verdict == "same":
-                self.j.set_status(row.id, J.SKIPPED, None)
+                self.j.set_status(row.id, J.SKIPPED, None, started=t0)
                 self.stats.add(files_skipped=1, bytes_done=row.size)
                 return J.SKIPPED
             if verdict == "different" and cfg.overwrite == "never":
                 raise TransferError("l'objet existe déjà sur S3 avec un contenu différent (overwrite: never)")
 
-        self.j.set_status(row.id, J.IN_PROGRESS, None)
+        self.j.set_status(row.id, J.IN_PROGRESS, None, started=t0)
         if row.size < cfg.multipart_threshold:
-            sha256, etag = self._put_single(row, path)
+            sha256, etag = self._put_single(row, path, st)
         else:
-            sha256, etag = self._put_multipart(row, path, upload)
+            sha256, etag = self._put_multipart(row, path, upload, st)
 
         st2 = os.stat(path)
         if st2.st_size != row.size or st2.st_mtime_ns != row.mtime_ns:
             raise SourceChanged("fichier modifié pendant la copie : sera recopié au prochain passage")
         self._verify(row, sha256)
-        self.j.set_status(row.id, J.DONE, None, sha256=sha256, etag=etag)
+        self.j.set_status(row.id, J.DONE, None, sha256=sha256, etag=etag, started=t0)
         self.stats.add(files_done=1, bytes_done=row.size)
         return J.DONE
 
@@ -338,7 +440,10 @@ class Uploader:
             return "different"
         return "same"
 
-    def _metadata(self, row: J.FileRow, sha256: str | None) -> dict:
+    def _metadata(self, row: J.FileRow, sha256: str | None, st: os.stat_result | None = None,
+                  path: bytes | None = None) -> dict:
+        """Métadonnées de l'objet. S3 fixe lui-même « Last-Modified » (date d'envoi) : les dates
+        d'origine sont donc conservées ici, en secondes depuis 1970 (mtime au format de rclone)."""
         meta = {"mtime": mtime_str(row.mtime_ns)}
         if self.cfg.preserve_metadata:
             if row.uid is not None:
@@ -347,6 +452,13 @@ class Uploader:
                 meta["gid"] = str(row.gid)
             if row.mode is not None:
                 meta["mode"] = oct(row.mode & 0o7777)
+            if st is not None:
+                meta["atime"] = mtime_str(st.st_atime_ns)
+                meta["ctime"] = mtime_str(st.st_ctime_ns)
+            if path is not None:
+                btime = birth_time_ns(path)
+                if btime:
+                    meta["btime"] = mtime_str(btime)
         if sha256:
             meta["sha256"] = sha256
         return meta
@@ -355,12 +467,14 @@ class Uploader:
         return {"StorageClass": self.cfg.storage_class} if self.cfg.storage_class else {}
 
     # ------------------------------------------------------------------ PutObject
-    def _put_single(self, row: J.FileRow, path: bytes) -> tuple[str | None, str]:
+    def _put_single(self, row: J.FileRow, path: bytes, st: os.stat_result | None = None) -> tuple[str | None, str]:
         need_sha = self.cfg.verify in ("sha256", "download")
+        self.stats.step(row.id, "wait")
         if not self.limiter.wait_not_paused(self.stop):
             raise Interrupted()
         if not self.budget.acquire(row.size, self.stop):
             raise Interrupted()
+        self.stats.step(row.id, "read")
         try:
             fd = os.open(path, os.O_RDONLY)
             try:
@@ -372,17 +486,18 @@ class Uploader:
             if sha256:
                 self.j.set_sha256(row.id, sha256)
 
+            meta = self._metadata(row, sha256, st, path)
+            self.stats.step(row.id, "send", total=row.size)
+
             def send():
-                body = ThrottledReader(self.limiter, data=data, on_read=None)
+                body = ThrottledReader(self.limiter, data=data, on_read=lambda n: self.stats.sent(row.id, n))
                 try:
                     return self.s3.put_object(Bucket=self.bucket, Key=row.key, Body=body, ContentLength=row.size,
-                                              ContentMD5=_md5_b64(md5), Metadata=self._metadata(row, sha256),
-                                              **self._extra())
+                                              ContentMD5=_md5_b64(md5), Metadata=meta, **self._extra())
                 finally:
                     body.close()
 
             resp = self._call(f"PUT {row.key}", send)
-            self.stats.add_sent(row.size)
         finally:
             self.budget.release(row.size)
         etag = _etag(resp.get("ETag"))
@@ -395,6 +510,7 @@ class Uploader:
         """Lit le fichier une fois : SHA-256 complet + MD5 de chaque part, inscrits au journal."""
         sha = hashlib.sha256()
         md5s: list[tuple[int, int, str]] = []
+        self.stats.step(row.id, "hash", total=row.size)
         fd = os.open(path, os.O_RDONLY)
         try:
             offset, number = 0, 1
@@ -411,6 +527,7 @@ class Uploader:
                     sha.update(b)
                     m.update(b)
                     done += len(b)
+                    self.stats.advance(row.id, len(b))
                 md5s.append((number, length, m.hexdigest()))
                 offset += length
                 number += 1
@@ -439,7 +556,8 @@ class Uploader:
                 return parts
             marker = int(resp["NextPartNumberMarker"])
 
-    def _put_multipart(self, row: J.FileRow, path: bytes, upload: J.UploadRow | None) -> tuple[str | None, str]:
+    def _put_multipart(self, row: J.FileRow, path: bytes, upload: J.UploadRow | None,
+                       st: os.stat_result | None = None) -> tuple[str | None, str]:
         cfg = self.cfg
         part_size = plan_part_size(row.size, cfg)
         n_parts = -(-row.size // part_size)
@@ -477,7 +595,7 @@ class Uploader:
             if need_sha:
                 sha256 = self._prehash(row, path, part_size)
             resp = self._call(f"CREATE {row.key}", self.s3.create_multipart_upload, Bucket=self.bucket,
-                              Key=row.key, Metadata=self._metadata(row, sha256), **self._extra())
+                              Key=row.key, Metadata=self._metadata(row, sha256, st, path), **self._extra())
             upload = J.UploadRow(resp["UploadId"], part_size, row.size, row.mtime_ns)
             self.j.start_upload(row.id, upload.upload_id, part_size, row.size, row.mtime_ns)
         if need_sha:
@@ -485,6 +603,9 @@ class Uploader:
 
         # 2. envoi des parts manquantes, en parallèle
         todo = [n for n in range(1, n_parts + 1) if n not in done]
+        self.stats.step(row.id, "send", total=row.size, done=sum(sz for sz, _, _ in done.values()),
+                        parts_total=n_parts, parts_done=len(done))
+        on_sent = lambda n: self.stats.sent(row.id, n)  # noqa: E731
         lost = threading.Event()
 
         def send_part(n: int) -> None:
@@ -522,10 +643,10 @@ class Uploader:
 
                 def send():
                     if data is not None:
-                        body = ThrottledReader(self.limiter, data=data, on_read=self.stats.add_sent)
+                        body = ThrottledReader(self.limiter, data=data, on_read=on_sent)
                     else:
                         body = ThrottledReader(self.limiter, path=path, offset=offset, length=length,
-                                               on_read=self.stats.add_sent)
+                                               on_read=on_sent)
                     try:
                         return self.s3.upload_part(Bucket=self.bucket, Key=row.key, UploadId=upload.upload_id,
                                                    PartNumber=n, Body=body, ContentLength=length,
@@ -542,6 +663,8 @@ class Uploader:
                 raise TransferError(f"part {n} : ETag renvoyé ({etag}) différent du MD5 envoyé ({md5})")
             self.j.part_done(row.id, n, length, md5, etag)
             self.stats.file_progress(row.id, length)
+            self.stats.part_finished(row.id)
+            log.debug("%s : part %d/%d confirmée (%s)", row.key, n, n_parts, _hs(length))
 
         futures = [self._parts_pool.submit(send_part, n) for n in todo]
         finished, not_done = wait(futures, return_when=FIRST_EXCEPTION)
@@ -566,6 +689,7 @@ class Uploader:
             raise first_exc
 
         # 3. assemblage
+        self.stats.step(row.id, "assemble", parts_total=n_parts, parts_done=n_parts)
         parts = self.j.done_parts(row.id)
         if sorted(parts) != list(range(1, n_parts + 1)):
             raise TransferError(f"parts manquantes avant assemblage : {n_parts - len(parts)}")
@@ -595,6 +719,7 @@ class Uploader:
         mode = self.cfg.verify
         if mode == "none":
             return
+        self.stats.step(row.id, "verify", total=row.size if mode == "download" else 0)
         head = self._head(row.key)
         if head is None:
             raise TransferError("vérification : objet introuvable après l'envoi")
@@ -613,6 +738,7 @@ class Uploader:
                     if self.stop.is_set():
                         raise Interrupted()
                     h.update(chunk)
+                    self.stats.advance(row.id, len(chunk))
             finally:
                 body.close()
             if h.hexdigest() != sha256:

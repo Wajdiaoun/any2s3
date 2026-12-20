@@ -3,10 +3,12 @@
 export class ApiError extends Error {
   status: number;
   details: { loc: string; msg: string }[];
-  constructor(status: number, message: string, details: { loc: string; msg: string }[] = []) {
+  data: Record<string, unknown> | null;
+  constructor(status: number, message: string, details: { loc: string; msg: string }[] = [], data: Record<string, unknown> | null = null) {
     super(message);
     this.status = status;
     this.details = details;
+    this.data = data;
   }
 }
 
@@ -30,6 +32,14 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       const items = detail as { loc: string; msg: string }[];
       throw new ApiError(res.status, items.map((d) => `${d.loc} : ${d.msg}`).join(" · "), items);
     }
+    if (detail && typeof detail === "object") {
+      const obj = detail as Record<string, unknown>;
+      throw new ApiError(res.status, String(obj.message || res.statusText), [], obj);
+    }
+    if (typeof detail === "string" && detail.trim().startsWith("<")) {
+      // page d'erreur HTML d'un proxy (nginx 502/504...)
+      throw new ApiError(res.status, res.status === 504 ? "Le serveur n'a pas répondu à temps (délai dépassé)" : `Erreur ${res.status} du serveur web`);
+    }
     throw new ApiError(res.status, String(detail || res.statusText));
   }
   return data as T;
@@ -48,13 +58,32 @@ export interface Me { username: string; role: Role; version: string }
 
 export interface Counts { [status: string]: { files: number; bytes: number } }
 
+export interface ActiveFile {
+  path: string; size: number; step: string; step_label: string; done: number; total: number;
+  parts_total: number; parts_done: number; seconds: number; step_seconds: number;
+}
+export interface HistoryPoint { t: number; dt?: number; bps: number; fps?: number; throttled: boolean; limit?: number | null }
+export interface PhaseSpan { phase: string; label: string; start: number; end: number | null }
+export interface ScanLive { files: number; bytes: number; excluded: number; deferred: number; dirs: number; errors: number; seconds: number; current: string }
+
+export interface RunSummary {
+  status: string; error: string | null; seconds: number; report: string | null; run_id?: string;
+  started_at?: string; finished_at?: string; files_done?: number; files_skipped?: number; files_failed?: number;
+  bytes_sent?: number; bytes_resumed?: number; avg_bps?: number; avg_files_per_sec?: number; peak_bps?: number;
+  scan_seconds?: number; copy_seconds?: number; scan?: { files: number; bytes: number; dirs: number } | null;
+  history?: HistoryPoint[]; phases?: PhaseSpan[]; has_log?: boolean;
+}
+
 export interface JobState {
   name: string;
   running: boolean;
   status: string;
   error: string | null;
   counts: Counts;
+  run_id?: string;
   phase?: string;
+  phase_label?: string;
+  phase_since?: number;
   paused?: boolean;
   total_bytes?: number;
   total_files?: number;
@@ -62,15 +91,26 @@ export interface JobState {
   files_done?: number;
   files_skipped?: number;
   files_failed?: number;
+  files_active?: number;
   bytes_sent?: number;
   bytes_resumed?: number;
   throughput?: number;
+  throughput_avg?: number;
+  throughput_peak?: number;
+  files_rate?: number;
+  files_rate_avg?: number;
+  copy_seconds?: number;
   rate_limit?: number | null;
   eta?: string | null;
   started_at?: number | null;
-  active?: { path: string }[];
-  history?: { t: number; bps: number; throttled: boolean }[];
-  result?: { status: string; error: string | null; seconds: number; report: string | null };
+  last_activity?: number;
+  scan?: ScanLive | null;
+  log_level?: string;
+  active?: ActiveFile[];
+  history?: HistoryPoint[];
+  spark?: HistoryPoint[];
+  phases?: PhaseSpan[];
+  result?: RunSummary;
   last_run?: string;
 }
 
@@ -103,7 +143,23 @@ export interface ProfileData {
     verify?: string; overwrite?: string; rate?: string; preserve_metadata?: boolean; check_etag?: boolean; retries?: number;
   };
   schedule?: { timezone?: string; windows?: Window[] };
+  logs?: { level?: string; keep_runs?: number };
 }
 
-export interface FileRow { id: number; path: string; key: string | null; size: number; error: string | null; attempts: number }
-export interface Check { name: string; ok: boolean; detail: string }
+export interface FileRow {
+  id: number; path: string; key: string | null; size: number; error: string | null; attempts: number;
+  status: string; mtime: number | null; started: number | null; finished: number | null; duration: number | null;
+  rate: number | null; sha256: string | null;
+}
+
+export interface ProbeStep { id: string; label: string; status: "pending" | "running" | "ok" | "warn" | "fail" | "skip"; detail: string; hint: string; ms: number | null }
+export interface ProbeState { id: string; profile: string; steps: ProbeStep[]; done: boolean; ok: boolean; failures: number; warnings: number; current: string | null; elapsed: number }
+
+export interface LogLine { t: string; level: string; thread: string; msg: string }
+export interface LogResult { run: string | null; runs: string[]; lines: LogLine[]; truncated: boolean }
+
+export interface TargetInfo {
+  code: "target_changed"; message: string; changed: string[];
+  old: Record<string, string | null>; new: Record<string, string | null>;
+  copied_files: number; copied_bytes: number; open_uploads: number;
+}

@@ -275,13 +275,34 @@ def test_source_modified_during_copy_is_not_validated(tmp_path, s3, bucket, make
     assert assert_identical(s3, bucket, src) == 1
 
 
-def test_target_change_is_refused(tree, make_profile, tmp_path):
+def test_target_change(tree, s3, bucket, make_profile, tmp_path):
+    """Destination modifiée : acceptée si rien n'a été copié, sinon décision explicite."""
+    from nfs2s3.core.engine import target_change
+
+    state = tmp_path / "state"
     p = make_profile(tree)
-    Job(p, tmp_path / "state").run(dry_run=True)
+    Job(p, state).run(dry_run=True)
     data = p.model_dump(by_alias=True)
-    data["destination"]["prefix"] = "ailleurs/"
-    with pytest.raises(TargetMismatch):
-        Job(Profile.model_validate(data), tmp_path / "state").run(dry_run=True)
+    data["destination"]["prefix"] = "premier/"
+    first = Profile.model_validate(data)
+    res = Job(first, state).run()          # rien n'était copié : suivi conservé sans question
+    assert res.status == "completed" and res.files_done == 157
+
+    # même stockage sous une autre adresse (localhost au lieu de 127.0.0.1)
+    data["destination"]["endpoint"] = data["destination"]["endpoint"].replace("127.0.0.1", "localhost")
+    moved = Profile.model_validate(data)
+    info = target_change(moved, Job(moved, state).journal_path)
+    assert info["changed"] == ["endpoint"] and info["copied_files"] == 157
+    with pytest.raises(TargetMismatch) as exc:
+        Job(moved, state).run()
+    assert exc.value.info["old"]["prefix"] == "premier/" and "--reset" in str(exc.value)
+    res = Job(moved, state).run(keep_target=True)   # « même stockage » : rien n'est recopié
+    assert res.files_done == 0 and res.status == "completed"
+
+    data["destination"]["prefix"] = "troisieme/"
+    res = Job(Profile.model_validate(data), state).run(reset=True)   # repartir de zéro
+    assert res.files_done == 157
+    assert sum(1 for k in objects(s3, bucket) if k.startswith("troisieme/")) == 157
 
 
 def test_dry_run_sends_nothing(tree, s3, bucket, make_profile, tmp_path):

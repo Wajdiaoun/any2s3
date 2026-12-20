@@ -2,21 +2,83 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import logging
+import os
+import re
 import sqlite3
 import threading
 import time
+from datetime import datetime
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from ..core import journal as J
-from ..core.engine import Job, JobLocked
+from dataclasses import asdict
+
+from ..core.engine import PHASE_LABELS, Job, JobLocked, TargetMismatch, target_change
 from ..core.keys import display_path
 from ..profiles.model import Profile
 from ..secrets import SecretStore
 
 log = logging.getLogger(__name__)
+
+LOG_FORMAT = "%(asctime)s %(levelname)s %(threadName)s : %(message)s"
+LOG_LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)(?:,\d+)? (DEBUG|INFO|WARNING|ERROR|CRITICAL) (\S+) : (.*)$")
+LEVELS = {"errors": logging.WARNING, "normal": logging.INFO, "files": logging.INFO, "debug": logging.DEBUG}
+
+
+class JobLogFilter(logging.Filter):
+    """Messages d'une tâche (fils « <nom>:… ») au niveau du profil ; une ligne par fichier en « files »
+    et « debug » seulement ; en « debug », le détail interne de nfs2s3 mais pas celui de boto."""
+
+    def __init__(self, tag: str, level: str):
+        super().__init__()
+        self.tag, self.level = tag, level
+        self.threshold = LEVELS.get(level, logging.INFO)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if not record.threadName.startswith(self.tag):
+            return False
+        if record.name == "nfs2s3.files":
+            return self.level in ("files", "debug")
+        if record.levelno < self.threshold:
+            return False
+        if record.levelno < logging.INFO and not record.name.startswith("nfs2s3"):
+            return False
+        return True
+
+
+class NoFileEvents(logging.Filter):
+    """Pour le journal du service (journald) : pas de ligne par fichier."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        return record.name != "nfs2s3.files"
+
+
+def _reverse_lines(path: Path, chunk: int = 65536):
+    """Lignes d'un fichier, de la dernière à la première, sans tout lire en mémoire."""
+    with open(path, "rb") as fh:
+        fh.seek(0, os.SEEK_END)
+        pos, rest = fh.tell(), b""
+        while pos > 0:
+            step = min(chunk, pos)
+            pos -= step
+            fh.seek(pos)
+            data = fh.read(step) + rest
+            lines = data.split(b"\n")
+            rest = lines[0]
+            for line in reversed(lines[1:]):
+                if line:
+                    yield line.decode("utf-8", "replace")
+        if rest:
+            yield rest.decode("utf-8", "replace")
+
+
+STATUS_FR = {J.DONE: "copié", J.SKIPPED: "identique", J.FAILED: "échec", J.PENDING: "à copier",
+             J.IN_PROGRESS: "en cours", J.EXCLUDED: "exclu", J.DEFERRED: "reporté", J.VANISHED: "disparu"}
 
 
 class JobManager:
@@ -29,6 +91,8 @@ class JobManager:
         self._errors: dict[str, str] = {}
         self._lock = threading.Lock()
         self._shutting_down = False
+        # les messages de nfs2s3 sont tous émis ; chaque journal (service, tâche) filtre selon son niveau
+        logging.getLogger("nfs2s3").setLevel(logging.DEBUG)
 
     def _marker(self, name: str) -> Path:
         return self.state_dir / "jobs" / name / ".running"
@@ -52,10 +116,23 @@ class JobManager:
         t = self._threads.get(name)
         return bool(t and t.is_alive())
 
-    def start(self, profile: Profile, *, retry_failed: bool = False, dry_run: bool = False) -> Job:
+    def start(self, profile: Profile, *, retry_failed: bool = False, dry_run: bool = False,
+              on_target_change: str = "ask") -> Job:
+        """on_target_change : que faire si la source ou la destination a changé depuis le dernier
+        lancement alors que des fichiers ont déjà été copiés : « ask » (erreur TargetMismatch avec le
+        détail, pour demander à l'utilisateur), « reset » (repartir de zéro) ou « keep » (même stockage)."""
         with self._lock:
             if self.running(profile.name):
                 raise JobLocked(f"la tâche « {profile.name} » tourne déjà")
+            reset = keep = False
+            info = target_change(profile, self.journal_path(profile.name))
+            if info:
+                if on_target_change == "reset":
+                    reset = True
+                elif on_target_change == "keep" or (info["copied_files"] == 0 and info["open_uploads"] == 0):
+                    keep = True
+                else:
+                    raise TargetMismatch("la source ou la destination a changé depuis le dernier lancement", info)
             client = self.client_factory(profile) if self.client_factory else None
             job = Job(profile, self.state_dir, store=self.store, client=client)
             self._jobs[profile.name] = job
@@ -68,7 +145,7 @@ class JobManager:
             def run():
                 handler = self._file_handler(job)
                 try:
-                    job.run(retry_failed=retry_failed, dry_run=dry_run)
+                    job.run(retry_failed=retry_failed, dry_run=dry_run, reset=reset, keep_target=keep)
                 except Exception as exc:  # noqa: BLE001
                     log.exception("tâche %s", profile.name)
                     self._errors[profile.name] = str(exc)
@@ -79,17 +156,21 @@ class JobManager:
                     logging.getLogger().removeHandler(handler)
                     handler.close()
 
-            t = threading.Thread(target=run, name=f"job-{profile.name}", daemon=True)
+            t = threading.Thread(target=run, name=f"{profile.name}:job", daemon=True)
             self._threads[profile.name] = t
             t.start()
             return job
 
     def _file_handler(self, job: Job) -> logging.Handler:
+        """Journal d'activité de ce lancement : logs/<lancement>.log, au niveau choisi dans le profil.
+
+        Seuls les messages des fils de cette tâche y entrent (plusieurs tâches peuvent tourner)."""
         logs = job.dir / "logs"
         logs.mkdir(parents=True, exist_ok=True)
-        h = RotatingFileHandler(logs / "server.log", maxBytes=20 * 1024 * 1024, backupCount=5, encoding="utf-8")
-        h.setLevel(logging.INFO)
-        h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s : %(message)s"))
+        h = RotatingFileHandler(logs / f"{job.run_id}.log", maxBytes=50 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        h.setLevel(logging.DEBUG)
+        h.setFormatter(logging.Formatter(LOG_FORMAT))
+        h.addFilter(JobLogFilter(job.tag, job.profile.logs.level))
         logging.getLogger().addHandler(h)
         return h
 
@@ -163,45 +244,163 @@ class JobManager:
         st["counts"] = counts
         if job is not None and (running or job.result is not None):
             s = job.stats
-            eta = job.eta() if running else None
+            eta = job.eta() if running and job.phase == "copy" else None
+            avg_bps, avg_fps, copy_secs = job.throughput.averages()
+            scan = job.scan_live
             st.update({
+                "run_id": job.run_id,
                 "phase": job.phase,
+                "phase_label": PHASE_LABELS.get(job.phase, job.phase),
+                "phase_since": job.phases[-1][0],
                 "paused": job.user_paused,
                 "total_bytes": job.total_bytes,
                 "total_files": job.total_files,
-                "progress_bytes": s.progress_bytes,
+                "progress_bytes": s.progress_live,
                 "files_done": s.files_done,
                 "files_skipped": s.files_skipped,
                 "files_failed": s.files_failed,
+                "files_active": len(s.files),
                 "bytes_sent": s.bytes_sent,
                 "bytes_resumed": s.bytes_resumed,
                 "throughput": job.throughput.rate if running else 0,
+                "throughput_avg": avg_bps,
+                "throughput_peak": max(job.throughput.peak, avg_bps),
+                "files_rate": job.throughput.files_rate if running else 0,
+                "files_rate_avg": avg_fps,
+                "copy_seconds": copy_secs,
                 "rate_limit": job.limiter.rate if running else None,
                 "eta": eta.isoformat() if eta else None,
                 "started_at": job.started_at,
-                "scan": job.scan_stats.__dict__ if job.scan_stats else None,
+                "last_activity": self._last_activity(job),
+                "scan": {**{k: v for k, v in scan.__dict__.items() if k != "errors"},
+                         "errors": len(scan.errors)} if scan else None,
+                "log_level": job.profile.logs.level,
             })
+            if running and not detail:   # tableau de bord : petite courbe des 2 dernières minutes
+                st["spark"] = [{"t": p["t"], "bps": p["bps"], "throttled": p["throttled"]}
+                               for p in job.history.snapshot()[-120:]]
             if detail:
-                st["active"] = [{"path": p} for p in list(s.active.values())[:20]]
-                st["history"] = [{"t": t, "bps": b, "throttled": th} for t, b, th in list(job.history)]
+                st["active"] = s.activity(30)
+                st["history"] = job.history.snapshot()
+                st["phases"] = job.phase_timeline()
             if job.result is not None and not running:
-                st["result"] = {"status": job.result.status, "error": job.result.error,
-                                "seconds": job.result.seconds, "report": job.result.report}
+                st["result"] = self._result_view(asdict(job.result), detail)
         if not running:
             summary = self.last_summary(name)
             if summary:
-                st.setdefault("result", {"status": summary.get("status"), "error": summary.get("error"),
-                                         "seconds": summary.get("seconds"), "report": None})
+                st.setdefault("result", self._result_view(summary, detail))
                 st["last_run"] = summary.get("finished_at")
         st["status"] = self._status_word(st)
         return st
+
+    @staticmethod
+    def _last_activity(job: Job) -> float:
+        """Dernier signe de vie : un compteur qui bouge (copie) ou un répertoire parcouru (scan)."""
+        if job.phase == "scan" and job.scan_live is not None:
+            return job.phases[-1][0] + job.scan_live.seconds
+        if job.phase in ("copy", "finishing"):
+            return job.stats.last_event
+        return time.time()
+
+    @staticmethod
+    def _result_view(r: dict, detail: bool) -> dict:
+        keys = ("status", "error", "seconds", "report", "run_id", "started_at", "finished_at", "files_done",
+                "files_skipped", "files_failed", "bytes_sent", "bytes_resumed", "avg_bps", "avg_files_per_sec",
+                "peak_bps", "scan_seconds", "copy_seconds", "scan")
+        out = {k: r.get(k) for k in keys}
+        if detail:
+            out["history"] = r.get("history") or []
+            out["phases"] = r.get("phases") or []
+        return out
+
+    # ------------------------------------------------------------ historique des lancements
+    def runs(self, name: str, limit: int = 50) -> list[dict]:
+        rdir = self.state_dir / "jobs" / name / "reports"
+        out = []
+        for f in sorted(rdir.glob("*-summary.json"), reverse=True)[:limit]:
+            try:
+                r = json.loads(f.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            run_id = r.get("run_id") or f.name.split("-summary.json")[0]
+            view = self._result_view(r, False)
+            view["run_id"] = run_id
+            view["has_log"] = bool(self._log_files(name, run_id))
+            out.append(view)
+        return out
+
+    def run_detail(self, name: str, run_id: str) -> dict | None:
+        if not re.fullmatch(r"[0-9]{8}-[0-9]{6}", run_id):
+            return None
+        f = self.state_dir / "jobs" / name / "reports" / f"{run_id}-summary.json"
+        try:
+            r = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        view = self._result_view(r, True)
+        view["run_id"] = run_id
+        return view
+
+    # ------------------------------------------------------------ journal d'activité
+    def log_runs(self, name: str) -> list[str]:
+        logs = self.state_dir / "jobs" / name / "logs"
+        ids = {p.name.split(".log")[0] for p in logs.glob("*.log*")}
+        return sorted((i for i in ids if re.fullmatch(r"(run-)?[0-9]{8}-[0-9]{6}|server", i)), reverse=True)
+
+    def _log_files(self, name: str, run_id: str) -> list[Path]:
+        """Fichiers d'un lancement, du plus ancien au plus récent (rotations comprises)."""
+        logs = self.state_dir / "jobs" / name / "logs"
+        base = logs / f"{run_id}.log"
+        files = sorted(logs.glob(f"{run_id}.log.*"), key=lambda p: -int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0)
+        if base.exists():
+            files.append(base)
+        return files
+
+    def log_lines(self, name: str, run_id: str | None = None, *, level: str = "", search: str = "",
+                  limit: int = 500) -> dict:
+        runs = self.log_runs(name)
+        job = self._jobs.get(name)
+        if not run_id:
+            run_id = job.run_id if job is not None and self.running(name) else (runs[0] if runs else None)
+        if run_id is None or run_id not in runs:
+            return {"run": run_id, "runs": runs, "lines": [], "truncated": False}
+        minimum = {"": 0, "debug": 10, "info": 20, "warning": 30, "error": 40}.get(level, 0)
+        needle = search.lower()
+        out: list[dict] = []
+        truncated = False
+        for f in reversed(self._log_files(name, run_id)):
+            for raw in _reverse_lines(f):
+                m = LOG_LINE.match(raw)
+                if m:
+                    t, lvl, thread, msg = m.groups()
+                else:
+                    t, lvl, thread, msg = "", "INFO", "", raw
+                if getattr(logging, lvl, 20) < minimum:
+                    continue
+                if needle and needle not in msg.lower():
+                    continue
+                if len(out) >= limit:
+                    truncated = True
+                    break
+                out.append({"t": t, "level": lvl, "thread": thread.split(":", 1)[-1], "msg": msg})
+            if truncated:
+                break
+        out.reverse()
+        return {"run": run_id, "runs": runs, "lines": out, "truncated": truncated}
+
+    def log_path_list(self, name: str, run_id: str) -> list[Path]:
+        if run_id not in self.log_runs(name):
+            return []
+        return self._log_files(name, run_id)
 
     @staticmethod
     def _status_word(st: dict) -> str:
         if st.get("running"):
             if st.get("paused"):
                 return "paused"
-            if st.get("phase") in ("init", "scan"):
+            if st.get("phase") in ("init", "connect"):
+                return "starting"
+            if st.get("phase") in ("scan", "prepare"):
                 return "scanning"
             if st.get("rate_limit") == 0:
                 return "scheduled_pause"
@@ -220,7 +419,8 @@ class JobManager:
             return "completed"
         return "never_run"
 
-    def files(self, name: str, status: str, limit: int = 100, offset: int = 0) -> list[dict]:
+    def files(self, name: str, statuses: tuple[str, ...] | None, limit: int = 100, offset: int = 0, *,
+              search: str = "", order: str = "recent") -> list[dict]:
         jp = self.journal_path(name)
         if not jp.exists():
             return []
@@ -229,19 +429,64 @@ class JobManager:
         except sqlite3.Error:
             return []
         try:
-            out = []
-            for i, r in enumerate(j.iter_files((status,))):
-                if i < offset:
-                    continue
-                if len(out) >= limit:
-                    break
-                out.append({"id": r.id, "path": display_path(r.relpath), "key": r.key, "size": r.size,
-                            "error": r.error, "attempts": r.attempts, "sha256": r.sha256})
-            return out
+            return [self._file_view(r) for r in j.list_files(statuses, search=search, order=order, limit=limit,
+                                                              offset=offset)]
         except sqlite3.Error:
             return []
         finally:
             j.close()
+
+    @staticmethod
+    def _file_view(r: dict) -> dict:
+        started, finished = r["started"], r["finished"]
+        duration = (finished - started) if started and finished and finished >= started else None
+        rate = r["size"] / duration if duration and r["status"] == J.DONE and duration > 0 else None
+        return {"id": r["id"], "path": display_path(r["relpath"]), "key": r["key"], "size": r["size"],
+                "mtime": r["mtime_ns"] / 1e9 if r["mtime_ns"] else None, "status": r["status"],
+                "error": r["error"], "attempts": r["attempts"], "sha256": r["sha256"],
+                "started": started, "finished": finished, "duration": duration, "rate": rate}
+
+    def files_csv(self, name: str, statuses: tuple[str, ...] | None, search: str = ""):
+        """Export complet (générateur de lignes CSV), par lots : mémoire constante."""
+        jp = self.journal_path(name)
+        if not jp.exists():
+            yield "statut;chemin;clé S3;taille;date de modification (source);début de copie;fin de copie;durée (s);débit (o/s);sha256;essais;erreur\r\n"
+            return
+        j = J.Journal(jp, readonly=True)
+        try:
+            buf = io.StringIO()
+            w = csv.writer(buf, delimiter=";")
+            w.writerow(["statut", "chemin", "clé S3", "taille", "date de modification (source)", "début de copie",
+                        "fin de copie", "durée (s)", "débit (o/s)", "sha256", "essais", "erreur"])
+            fmt = lambda t: datetime.fromtimestamp(t).isoformat(sep=" ", timespec="seconds") if t else ""  # noqa: E731
+            offset = 0
+            while True:
+                rows = j.list_files(statuses, search=search, order="id", limit=5000, offset=offset)
+                if not rows:
+                    break
+                for r in rows:
+                    v = self._file_view(r)
+                    w.writerow([STATUS_FR.get(v["status"], v["status"]), v["path"], v["key"] or "", v["size"],
+                                fmt(v["mtime"]), fmt(v["started"]), fmt(v["finished"]),
+                                f"{v['duration']:.2f}" if v["duration"] is not None else "",
+                                int(v["rate"]) if v["rate"] else "", v["sha256"] or "", v["attempts"], v["error"] or ""])
+                yield buf.getvalue()
+                buf.seek(0)
+                buf.truncate()
+                offset += len(rows)
+        finally:
+            j.close()
+
+    def reset(self, name: str) -> None:
+        """Oublie le suivi de la tâche (journal) ; rapports et journaux d'activité sont gardés."""
+        if self.running(name):
+            raise JobLocked("la tâche tourne : l'arrêter avant de réinitialiser son suivi")
+        base = self.journal_path(name)
+        for suffix in ("", "-wal", "-shm"):
+            Path(str(base) + suffix).unlink(missing_ok=True)
+        self._jobs.pop(name, None)
+        self._errors.pop(name, None)
+        log.info("suivi de la tâche %s réinitialisé", name)
 
     def retry_file(self, name: str, file_id: int) -> None:
         if self.running(name):

@@ -1,6 +1,6 @@
-import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { api } from "../api";
-import { STATUS, size, speed } from "../format";
+import React, { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { api, HistoryPoint, PhaseSpan } from "../api";
+import { STATUS, clock, dur, perSec, size, speed } from "../format";
 
 // ---------------------------------------------------------------- icônes (traits)
 const paths: Record<string, ReactNode> = {
@@ -15,6 +15,10 @@ const paths: Record<string, ReactNode> = {
   folder: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   up: <path d="M12 19V5M5 12l7-7 7 7" />,
   warn: <><path d="M12 3l10 18H2z" /><path d="M12 10v5M12 18v.5" /></>,
+  minus: <path d="M7 12h10" />,
+  download: <path d="M12 4v12M6 10l6 6 6-6M4 20h16" />,
+  refresh: <><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" /></>,
+  search: <><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></>,
 };
 
 export function Icon({ name, size: s = 18, color = "currentColor", label }: { name: string; size?: number; color?: string; label?: string }) {
@@ -95,31 +99,178 @@ export function usePoll<T>(path: string | null, intervalMs = 2000): { data: T | 
 }
 
 // ---------------------------------------------------------------- graphique du débit
-export function ThroughputChart({ points }: { points: { t: number; bps: number; throttled: boolean }[] }) {
-  const W = 760, H = 170;
+function niceMax(v: number): number {
+  if (v <= 0) return 1024;
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+}
+
+const PHASE_SHORT: Record<string, string> = { connect: "connexion", scan: "scan", prepare: "préparation", copy: "copie", finishing: "fin" };
+
+/** Débit dans le temps : aire (bleu = libre, orange = bridé), plafond en pointillés, étapes, survol. */
+export function ThroughputChart({ points, phases, height = 190, empty }: {
+  points: HistoryPoint[]; phases?: PhaseSpan[]; height?: number; empty?: string;
+}) {
+  const [hover, setHover] = useState<number | null>(null);
+  const W = 760, H = height, L = 64, R = 10, T = 18, B = 24;
   if (!points.length) {
-    return <div className="empty">Le graphique se remplit pendant la copie (un point par minute).</div>;
+    return <div className="empty">{empty || "Le graphique se remplit dès le début de la copie (un point par seconde)."}</div>;
   }
-  const max = Math.max(...points.map((p) => p.bps), 1) * 1.1;
-  const n = Math.max(points.length, 48);
-  const bw = W / n;
-  const start = new Date(points[0].t * 1000);
-  const end = new Date(points[points.length - 1].t * 1000);
-  const hhmm = (d: Date) => d.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+  const t0 = points[0].t;
+  const last = points[points.length - 1];
+  let t1 = last.t + (last.dt || 1);
+  if (t1 - t0 < 2) t1 = t0 + 2;
+  const maxBps = Math.max(...points.map((p) => p.bps), 1);
+  const limits = points.map((p) => p.limit).filter((x): x is number => typeof x === "number" && x > 0);
+  const maxLim = limits.length ? Math.max(...limits) : 0;
+  const yMax = niceMax(Math.max(maxBps, maxLim && maxLim < maxBps * 3 ? maxLim : 0) * 1.1);
+  const x = (t: number) => L + ((t - t0) / (t1 - t0)) * (W - L - R);
+  const y = (v: number) => T + (1 - Math.min(v, yMax) / yMax) * (H - T - B);
+  const span = t1 - t0;
+  const fmt = (t: number) => clock(t, span < 1800);
+
+  // aires par segments de même état (libre / bridé)
+  const areas: { d: string; throttled: boolean }[] = [];
+  let cur: { pts: [number, number][]; throttled: boolean } | null = null;
+  const flush = () => {
+    if (!cur || !cur.pts.length) return;
+    const first = cur.pts[0], end = cur.pts[cur.pts.length - 1];
+    const d = `M${first[0]},${y(0)} ` + cur.pts.map(([a, b]) => `L${a},${b}`).join(" ") + ` L${end[0]},${y(0)} Z`;
+    areas.push({ d, throttled: cur.throttled });
+  };
+  points.forEach((p) => {
+    const a = x(p.t), b = x(p.t + (p.dt || 1)), v = y(p.bps);
+    if (!cur || cur.throttled !== p.throttled) {
+      const carry = cur?.pts.length ? cur.pts[cur.pts.length - 1] : null;
+      flush();
+      cur = { pts: carry ? [[carry[0], carry[1]]] : [], throttled: p.throttled };
+    }
+    cur.pts.push([a, v], [b, v]);
+  });
+  flush();
+  let limitPath = "";
+  points.forEach((p, i) => {
+    if (typeof p.limit !== "number" || p.limit <= 0) return;
+    const prev = points[i - 1];
+    const cmd = prev && typeof prev.limit === "number" && prev.limit > 0 ? "L" : "M";
+    limitPath += `${cmd}${x(p.t)},${y(p.limit)} L${x(p.t + (p.dt || 1))},${y(p.limit)} `;
+  });
+  const ticks = (span < 8 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => t0 + f * (t1 - t0));
+  // repères d'étapes : un trait par étape, une étiquette seulement s'il y a la place
+  const markers: { x: number; label: string; show: boolean }[] = [];
+  let lastLabel = -1e9;
+  for (const ph of phases || []) {
+    if (!PHASE_SHORT[ph.phase] || ph.start > t1 || (ph.end !== null && ph.end < t0)) continue;
+    const mx = x(Math.max(ph.start, t0));
+    const show = mx - lastLabel > 70;
+    if (show) lastLabel = mx;
+    else if (markers.length && Math.abs(markers[markers.length - 1].x - mx) < 3) markers.pop();
+    markers.push({ x: mx, label: PHASE_SHORT[ph.phase], show });
+  }
+  const hp = hover !== null ? points[hover] : null;
+
+  const onMove = (e: React.MouseEvent<SVGRectElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const t = t0 + ((e.clientX - box.left) / box.width) * (t1 - t0);
+    let best = 0;
+    points.forEach((p, i) => { if (Math.abs(p.t - t) < Math.abs(points[best].t - t)) best = i; });
+    setHover(best);
+  };
+
   return (
-    <svg viewBox={`0 0 ${W} ${H + 24}`} width="100%" role="img"
-      aria-label={`Débit de ${hhmm(start)} à ${hhmm(end)}, maximum ${speed(max / 1.1)}`}>
-      <line x1="0" y1={H} x2={W} y2={H} stroke="#CFD7E0" />
-      <text x="4" y="12" fontSize="11" fill="#5B6774">{speed(max / 1.1)}</text>
-      {points.map((p, i) => {
-        const h = Math.max(1.5, (p.bps / max) * H);
-        const x = (n - points.length + i) * bw;
-        return <rect key={i} x={x + 1} y={H - h} width={Math.max(1, bw - 2)} height={h} rx="1.5" fill={p.throttled ? "#C77700" : "#0B5CAD"} />;
-      })}
-      <text x={(n - points.length) * bw} y={H + 18} fontSize="11" fill="#5B6774">{hhmm(start)}</text>
-      <text x={W} y={H + 18} fontSize="11" fill="#5B6774" textAnchor="end">{hhmm(end)}</text>
+    <div className="chart">
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img"
+        aria-label={`Débit de ${fmt(t0)} à ${fmt(t1)} : maximum ${speed(maxBps)}, ${points.length} mesures`}>
+        {[0, 0.5, 1].map((f) => (
+          <g key={f}>
+            <line x1={L} x2={W - R} y1={y(yMax * f)} y2={y(yMax * f)} stroke={f ? "#E3E8EE" : "#9AA6B2"} />
+            <text x={L - 6} y={y(yMax * f) + 4} fontSize="11" fill="#5B6774" textAnchor="end">{f ? speed(yMax * f) : "0"}</text>
+          </g>
+        ))}
+        {markers.map((m) => (
+          <g key={`${m.label}-${m.x}`}>
+            <line x1={m.x} x2={m.x} y1={T - 6} y2={H - B} stroke="#9AA6B2" strokeDasharray="2 3" />
+            {m.show && <text x={m.x + 3} y={T - 7} fontSize="10" fill="#5B6774">{m.label}</text>}
+          </g>
+        ))}
+        {areas.map((a, i) => <path key={i} d={a.d} fill={a.throttled ? "#F5C26B" : "#9EC5EE"} stroke={a.throttled ? "#C77700" : "#0B5CAD"} strokeWidth="1.5" strokeLinejoin="round" />)}
+        {limitPath && <path d={limitPath} fill="none" stroke="#C77700" strokeWidth="1.5" strokeDasharray="5 4" />}
+        {ticks.map((t, i) => (
+          <text key={i} x={x(t)} y={H - 6} fontSize="11" fill="#5B6774" textAnchor={i === 0 ? "start" : i === ticks.length - 1 ? "end" : "middle"}>{fmt(t)}</text>
+        ))}
+        {hp && <line x1={x(hp.t + (hp.dt || 1) / 2)} x2={x(hp.t + (hp.dt || 1) / 2)} y1={T} y2={H - B} stroke="#1B2530" strokeWidth="1" />}
+        <rect x={L} y={T} width={W - L - R} height={H - T - B} fill="transparent" onMouseMove={onMove} onMouseLeave={() => setHover(null)} />
+      </svg>
+      {hp && (
+        <div className="chart-tip" style={{ left: `${Math.min(80, Math.max(8, ((x(hp.t) - 0) / W) * 100))}%` }}>
+          <strong>{clock(hp.t)}{(hp.dt || 1) > 1.5 ? ` (moyenne sur ${dur(hp.dt)})` : ""}</strong>
+          <div>{speed(hp.bps)}{typeof hp.fps === "number" ? ` · ${perSec(hp.fps)}` : ""}</div>
+          <div className="muted">{hp.limit === 0 ? "pause (planning)" : typeof hp.limit === "number" ? `plafond ${speed(hp.limit)}` : "sans plafond"}</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Petite courbe pour le tableau de bord (les 2 dernières minutes). */
+export function Sparkline({ points, width = 120, height = 30 }: { points: HistoryPoint[]; width?: number; height?: number }) {
+  const pts = points.slice(-120);
+  if (pts.length < 2) return <svg width={width} height={height} aria-hidden="true" />;
+  const max = Math.max(...pts.map((p) => p.bps), 1);
+  const t0 = pts[0].t, t1 = pts[pts.length - 1].t || t0 + 1;
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${((p.t - t0) / Math.max(1, t1 - t0)) * width},${height - 2 - (p.bps / max) * (height - 4)}`).join(" ");
+  return (
+    <svg width={width} height={height} aria-hidden="true">
+      <path d={`${d} L${width},${height} L0,${height} Z`} fill="#E6F0FB" />
+      <path d={d} fill="none" stroke="#0B5CAD" strokeWidth="1.5" />
     </svg>
   );
+}
+
+// ---------------------------------------------------------------- onglets, fenêtre, état d'une étape
+export function Tabs<T extends string>({ tabs, value, onChange, label }: { tabs: [T, string][]; value: T; onChange: (t: T) => void; label: string }) {
+  return (
+    <div className="tabs" role="tablist" aria-label={label}>
+      {tabs.map(([k, l]) => (
+        <button key={k} role="tab" aria-selected={value === k} className={value === k ? "tab on" : "tab"} onClick={() => onChange(k)}>{l}</button>
+      ))}
+    </div>
+  );
+}
+
+export function Modal({ title, children, footer, onClose, wide }: { title: string; children: ReactNode; footer: ReactNode; onClose: () => void; wide?: boolean }) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className={wide ? "modal wide" : "modal"} role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <h2 id="modal-title">{title}</h2>
+          <button className="btn small" onClick={onClose} aria-label="Fermer"><Icon name="x" /></button>
+        </div>
+        <div className="modal-body">{children}</div>
+        <div className="modal-foot">{footer}</div>
+      </div>
+    </div>
+  );
+}
+
+const STEP_ICON: Record<string, { icon: string; color: string; label: string }> = {
+  ok: { icon: "check", color: "#1E7F4F", label: "réussi" },
+  warn: { icon: "warn", color: "#C77700", label: "à vérifier" },
+  fail: { icon: "x", color: "#B42318", label: "échec" },
+  skip: { icon: "minus", color: "#9AA6B2", label: "non testé" },
+};
+
+export function StepIcon({ status }: { status: string }) {
+  if (status === "running") return <span className="spinner" role="img" aria-label="en cours" />;
+  if (status === "pending") return <span className="dot-pending" role="img" aria-label="en attente" />;
+  const s = STEP_ICON[status] || STEP_ICON.skip;
+  return <Icon name={s.icon} color={s.color} label={s.label} />;
 }
 
 // ---------------------------------------------------------------- choix d'un répertoire du serveur

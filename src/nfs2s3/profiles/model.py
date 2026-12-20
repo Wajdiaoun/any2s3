@@ -214,6 +214,17 @@ class Schedule(_Strict):
         return v
 
 
+class Logs(_Strict):
+    """Journal d'activité de chaque lancement (consultable dans l'interface et dans <état>/jobs/<nom>/logs).
+
+    errors : avertissements et erreurs ; normal : étapes, planning, erreurs ;
+    files : en plus, une ligne par fichier (copié, identique, en échec, avec durée et débit) ;
+    debug : en plus, le détail interne (parts, reprises, appels S3 retentés).
+    """
+    level: Literal["errors", "normal", "files", "debug"] = "normal"
+    keep_runs: int = Field(30, ge=1, le=1000)
+
+
 class Profile(_Strict):
     version: int = PROFILE_VERSION
     name: str
@@ -222,6 +233,7 @@ class Profile(_Strict):
     network: Network = Field(default_factory=Network)
     copy_: Copy = Field(default_factory=Copy, alias="copy")
     schedule: Schedule = Field(default_factory=Schedule)
+    logs: Logs = Field(default_factory=Logs)
 
     @field_validator("version")
     @classmethod

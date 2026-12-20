@@ -6,7 +6,7 @@
 
 Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (Scality RING / ARTESCA, MinIO, AWS…) **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.2 : le moteur, la commande `nfs2s3` et l'**interface web**. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.5 : le moteur, la commande `nfs2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -15,6 +15,7 @@ Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (
 - **Intégrité** : chaque envoi porte un `Content-MD5` (S3 refuse une part altérée) ; l'ETag de chaque part et l'ETag final multipart sont recalculés et comparés. En mode `sha256` (défaut), le SHA-256 complet est calculé avant l'envoi et stocké en `x-amz-meta-sha256` ; en mode `download`, l'objet est relu intégralement.
 - **Fichiers modifiés pendant la copie** : détectés (taille, date, et MD5 de chaque part relue) et jamais marqués comme copiés ; ils sont recopiés au passage suivant.
 - **Idempotent** : relancer la même commande ne renvoie que ce qui manque ou a changé. Un objet déjà identique sur S3 (taille + date) est ignoré.
+- **Dates d'origine conservées** : S3 date chaque objet du jour de son envoi (`Last-Modified`, non modifiable). La date de modification d'origine est donc gardée dans les métadonnées de l'objet, `x-amz-meta-mtime`, en secondes depuis 1970 au format de rclone (qui la restaure). Avec `copy.preserve_metadata` (activé par défaut) : aussi `btime` (date de création, si le système de fichiers la fournit : xfs, ext4 oui ; NFS selon le serveur), `atime`, `ctime`, `uid`, `gid` et `mode`.
 - **Mémoire bornée** (`memory_budget`) quelle que soit la taille des fichiers : les parts plus grosses que le budget sont lues et envoyées en flux.
 - **Coupe-circuit** : si S3 devient injoignable, la tâche s'arrête proprement au lieu d'épuiser les essais sur des milliers de fichiers.
 
@@ -24,7 +25,7 @@ L'outil n'impose aucune limite : la taille de part s'agrandit automatiquement po
 
 ## ISO clé en main (Rocky Linux 9)
 
-Chaque [release](https://github.com/Wajdiaoun/nfs2s3/releases) fournit aussi `nfs2s3-<version>-rocky9-x86_64.iso` (~1,8 Go) : une installation complète de Rocky Linux 9 avec nfs2s3, sans aucune question et sans accès internet.
+Les [releases](https://github.com/Wajdiaoun/nfs2s3/releases) 0.3.0 et 0.4.0 fournissent aussi `nfs2s3-<version>-rocky9-x86_64.iso` (~1,8 Go ; les versions suivantes seront produites une fois la solution validée, et une machine installée se met à jour avec le RPM) : une installation complète de Rocky Linux 9 avec nfs2s3, sans aucune question et sans accès internet.
 
 1. Démarrer une VM (2 vCPU, 4 Go de RAM, disque de 20 Go minimum) ou un serveur sur l'ISO. **Le premier disque est entièrement effacé** ; les disques suivants ne sont pas touchés.
 2. L'installation dure environ 3 minutes, puis la machine redémarre.
@@ -38,7 +39,7 @@ Construire l'ISO soi-même (sur Rocky/RHEL 9, en root) : `iso/build-iso.sh dist/
 
 ## OVA pour VMware
 
-Chaque release fournit aussi `nfs2s3-<version>-x86_64.ova` : la même installation, déjà faite, à importer dans vCenter (« Déployer un modèle OVF »). Matériel : 2 vCPU, 4 Go de RAM, disque de 20 Go en allocation dynamique, contrôleur VMware Paravirtual, carte VMXNET3, open-vm-tools inclus.
+La release 0.4.0 fournit aussi `nfs2s3-<version>-x86_64.ova` : la même installation, déjà faite, à importer dans vCenter (« Déployer un modèle OVF »). Matériel : 2 vCPU, 4 Go de RAM, disque de 20 Go en allocation dynamique, contrôleur VMware Paravirtual, carte VMXNET3, open-vm-tools inclus.
 
 À l'import, l'étape « Personnaliser le modèle » propose :
 
@@ -62,7 +63,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf nfs2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./nfs2s3-0.2.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./nfs2s3-0.5.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo nfs2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now nfs2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -77,13 +78,19 @@ Sans RPM : `pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"`
 
 `nfs2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien).
 
-- **Tableau de bord** : tâches en cours, débit total, volume restant, échecs.
-- **Tâche** : progression, heure de fin (plages comprises), débit dans le temps, fichiers en cours et en échec ; lancer, simuler, mettre en pause, reprendre, arrêter, relancer les échecs.
-- **Profils** : formulaire complet avec explorateur des répertoires du serveur, test de connexion (source, S3, proxy, intégrité), import et export YAML.
+- **Tableau de bord** : tâches en cours avec ce qu'elles font à l'instant (connexion, scan avec le nombre de fichiers trouvés, copie), débit réel et courbe des 2 dernières minutes, volume restant, échecs.
+- **Tâche**, en quatre onglets :
+  - *Suivi* : étapes (connexion, scan, copie) avec leur durée, pourcentage, heure de fin (plages comprises), débit actuel, moyen et maximal, fichiers par seconde, courbe du débit seconde par seconde (avec le plafond du planning), et pour chaque fichier en cours ce qu'il se passe (comparaison, empreinte SHA-256 en %, envoi part par part, vérification). Un témoin « activité il y a 2 s » montre que la copie avance, même pendant l'empreinte d'un très gros fichier.
+  - *Fichiers* : chaque fichier avec sa date d'origine, l'heure de sa copie, sa durée et son débit ; filtres (copiés, identiques, en échec, exclus…), recherche, tri, export CSV complet.
+  - *Journal d'activité* : messages horodatés de chaque lancement, filtrables par niveau et par texte, suivis en direct, téléchargeables. Le niveau (erreurs, normal, détaillé avec une ligne par fichier, débogage) se choisit dans le profil.
+  - *Historique* : tous les lancements avec durée, volumes, débit moyen, et la courbe de chacun.
+- **Profils** : formulaire complet avec explorateur des répertoires du serveur, import et export YAML, et **test de connexion pas à pas** : source (montage NFS bloqué détecté en 5 s), adresse, DNS, port TCP, TLS et certificat, réponse du service S3 et décalage d'horloge, proxy (tunnel, authentification), identifiants, lecture du bucket, écriture avec contrôle ETag et métadonnées, envoi multipart. Chaque étape répond en quelques secondes au plus et donne un conseil précis en cas d'échec (port fermé, pare-feu, mauvais protocole, CA interne manquante, bucket inexistant, clé erronée…).
 - **Planning** : grille de la semaine où l'on dessine les plages à la souris, avec heure de fin simulée.
 - **Administration** : comptes (lecture seule, opérateur, administrateur), secrets chiffrés jamais réaffichés, journal d'audit.
 
 Sécurité : mots de passe hachés (scrypt), verrouillage après 5 échecs, sessions en cookie `HttpOnly` + `SameSite=Strict`, en-tête anti-CSRF, explorateur limité aux racines déclarées, en-têtes CSP. Après un arrêt du service ou un reboot, les tâches interrompues repartent seules.
+
+Si la source ou la destination d'une tâche change après une copie, l'interface montre l'avant et l'après et propose de repartir de zéro (les objets déjà identiques sur la nouvelle destination sont reconnus et ne sont pas renvoyés) ou, si seule l'adresse du S3 a changé, de garder le suivi. Si rien n'avait encore été copié (adresse corrigée après un premier essai), la tâche repart sans question.
 
 Accès en HTTPS avec nginx et le certificat de la CA interne :
 
@@ -143,6 +150,10 @@ copy:
   verify: sha256                  # none | size | sha256 | download
   overwrite: if-different         # never | if-different | always
   rate: 200MB/s                   # débit hors plages (illimité par défaut)
+  preserve_metadata: true         # dates de création et d'accès, uid, gid, mode en métadonnées
+logs:
+  level: files                    # errors | normal | files (une ligne par fichier) | debug
+  keep_runs: 30                   # lancements gardés (journaux et rapports)
 schedule:
   timezone: Europe/Paris
   windows:
@@ -157,10 +168,10 @@ Un profil ne contient aucun secret : il s'exporte (`nfs2s3 profile export`) et s
 
 | Commande | Rôle |
 |---|---|
-| `nfs2s3 run PROFIL` | lancer ou reprendre (`--dry-run`, `--retry-failed`, `--reset`, `--no-progress`) |
+| `nfs2s3 run PROFIL` | lancer ou reprendre (`--dry-run`, `--retry-failed`, `--reset`, `--keep-journal`, `--no-progress`) |
 | `nfs2s3 status PROFIL` | état de la tâche (`--json`) |
 | `nfs2s3 failed PROFIL` | fichiers en échec et leur cause |
-| `nfs2s3 test PROFIL` | contrôle de la source, de S3, du proxy, de l'ETag |
+| `nfs2s3 test PROFIL` | test pas à pas : source, DNS, port, TLS, proxy, identifiants, droits, ETag, avec conseils |
 | `nfs2s3 abort-uploads PROFIL` | annuler les uploads multipart ouverts |
 | `nfs2s3 profile init/validate/export` | profils |
 | `nfs2s3 secret set/list/delete` | secrets chiffrés (AES-256-GCM, clé maître en 0600) |
@@ -169,7 +180,7 @@ Un profil ne contient aucun secret : il s'exporte (`nfs2s3 profile export`) et s
 
 Codes retour : `0` terminé, `1` terminé avec des échecs, `3` interrompu (reprenable), `64` erreur d'usage, `75` tâche déjà en cours.
 
-État, journaux et rapports : `/var/lib/nfs2s3` (root) ou `~/.local/share/nfs2s3`, modifiable avec `--state-dir` ou `NFS2S3_STATE_DIR`. Chaque lancement écrit un résumé JSON et un CSV des fichiers en échec, exclus ou reportés.
+État, journaux et rapports : `/var/lib/nfs2s3` (root) ou `~/.local/share/nfs2s3`, modifiable avec `--state-dir` ou `NFS2S3_STATE_DIR`. Chaque lancement écrit son journal d'activité (`jobs/<tâche>/logs/<lancement>.log`), un résumé JSON avec la courbe du débit et un CSV des fichiers en échec, exclus ou reportés. L'heure de copie de chaque fichier est gardée dans le journal SQLite de la tâche (onglet Fichiers, export CSV).
 
 ## Tests
 
