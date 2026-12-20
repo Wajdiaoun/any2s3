@@ -1,61 +1,71 @@
 # nfs2s3
 
-Copie un répertoire NFS vers un bucket S3 (Scality ou compatible) **sans risque de perte**, avec barre de progression, estimation de fin, reprise automatique et vérification d'intégrité. S'appuie sur [rclone](https://rclone.org).
+[![ShellCheck](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/shellcheck.yml/badge.svg)](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/shellcheck.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-## Principes de sécurité
+🇬🇧 English | 🇫🇷 [Français](README.fr.md)
 
-- `rclone copy` uniquement : **aucune suppression**, ni côté source ni côté S3.
-- Idempotent : relancer la même commande reprend là où le transfert s'est arrêté.
-- Reprise automatique après coupure (réseau, S3, NFS) avec attente croissante.
-- Vérification après copie : `size`, `checksum` (MD5) ou `download` (relecture complète).
-- Journal horodaté et rapport fichier par fichier dans `nfs2s3_logs/`.
+**Safely migrate an NFS directory to an S3 bucket** (Scality RING, MinIO, Ceph, AWS S3 or any S3-compatible storage) **with zero risk of data loss**: progress bar, ETA, automatic resume after failures and integrity verification. Built on top of [rclone](https://rclone.org).
 
-## Prérequis
+Designed for sysadmins moving terabytes from NAS / NFS shares to object storage on RHEL and other Linux servers.
 
-`rclone`, `jq`, `flock`, `numfmt` (coreutils), bash 5. Sur RHEL 9, `rclone` est disponible via EPEL ou en binaire officiel.
+## Safety principles
 
-## Utilisation
+- Uses `rclone copy` only: **nothing is ever deleted**, neither on the source nor on S3.
+- Idempotent: re-running the same command resumes where the transfer stopped.
+- Automatic resume after outages (network, S3, NFS) with increasing back-off.
+- Post-copy verification: `size`, `checksum` (MD5) or `download` (full re-read).
+- Timestamped log and per-file report in `nfs2s3_logs/`.
+
+## Requirements
+
+`rclone`, `jq`, `flock`, `numfmt` (coreutils), bash 5. On RHEL 9, `rclone` is available from EPEL or as the official binary.
+
+## Usage
 
 ```bash
 export AWS_ACCESS_KEY_ID='...'
 export AWS_SECRET_ACCESS_KEY='...'
 
-./nfs2s3.sh -s /mnt/nfs/projets -d mon-bucket/prefixe -e https://s3.exemple.local \
+./nfs2s3.sh -s /mnt/nfs/projects -d my-bucket/prefix -e https://s3.example.local \
   -t 16 -b "08:00,100M 20:00,500M" -a 15m -V checksum -R 0 -w 30
 ```
 
-`-d mon-bucket/prefixe` : le bucket (qui doit exister) puis un préfixe optionnel. `-d mon-bucket` copie à la racine.
-Avec un remote déjà défini dans `rclone.conf` : `-d remote:mon-bucket/prefixe` (sans `-e`).
+`-d my-bucket/prefix`: the bucket (must already exist) followed by an optional prefix. `-d my-bucket` copies to the bucket root.
+With a remote already defined in `rclone.conf`: `-d remote:my-bucket/prefix` (without `-e`).
 
 ## Options
 
-| Option | Rôle |
+| Option | Purpose |
 |---|---|
-| `-s DIR` | Répertoire source (NFS) |
-| `-d DEST` | `bucket/prefixe` (avec `-e`) ou `remote:bucket/prefixe` |
-| `-e URL` | Endpoint S3 ; clés via `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
-| `-k` | Ne pas vérifier le certificat TLS |
-| `-t N` | Transferts en parallèle (défaut 8) |
-| `-b RATE` | Limite de débit, ex. `50M` ou `"08:00,20M 20:00,off"` |
-| `-V MODE` | `none`, `size`, `checksum` (défaut), `download` |
-| `-a AGE` | Ignorer les fichiers modifiés depuis moins de AGE (ex. `15m`) |
-| `-x FILE` | Fichier de motifs à exclure |
-| `-i` | N'écrase jamais un objet S3 existant et différent |
-| `-L` | Suivre les liens symboliques |
-| `-P` | Pas de pré-scan |
-| `-r N` | Réessais internes de rclone (défaut 3) |
-| `-R N` | Tentatives de reprise automatique, `0` = illimité (défaut 10) |
-| `-w SEC` | Attente avant la 1re reprise, doublée à chaque échec (max 15 min) |
-| `-l DIR` | Répertoire des journaux |
-| `-n` | Simulation, rien n'est écrit |
-| `-v` | Journal détaillé |
+| `-s DIR` | Source directory (NFS) |
+| `-d DEST` | `bucket/prefix` (with `-e`) or `remote:bucket/prefix` |
+| `-e URL` | S3 endpoint; keys via `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` |
+| `-k` | Skip TLS certificate verification |
+| `-t N` | Parallel transfers (default 8) |
+| `-b RATE` | Bandwidth limit, e.g. `50M` or `"08:00,20M 20:00,off"` |
+| `-V MODE` | `none`, `size`, `checksum` (default), `download` |
+| `-a AGE` | Skip files modified less than AGE ago (e.g. `15m`) |
+| `-x FILE` | File of exclude patterns |
+| `-i` | Never overwrite an existing, different S3 object |
+| `-L` | Follow symbolic links |
+| `-P` | No pre-scan |
+| `-r N` | rclone internal retries (default 3) |
+| `-R N` | Automatic resume attempts, `0` = unlimited (default 10) |
+| `-w SEC` | Wait before the 1st resume, doubled after each failure (max 15 min) |
+| `-l DIR` | Log directory |
+| `-n` | Dry run, nothing is written |
+| `-v` | Verbose log |
 
-## Codes retour
+## Exit codes
 
-`0` OK, `1` erreur de copie, `2` vérification en échec, `64` erreur d'usage.
+`0` OK, `1` copy error, `2` verification failed, `64` usage error.
 
-## Limites
+## Limitations
 
-- Un fichier interrompu est recopié depuis le début, pas depuis l'octet atteint.
-- Une coupure peut laisser des envois multipart incomplets sur S3 : `rclone cleanup remote:bucket`.
-- Pour une longue copie, lancer dans `tmux` ou via `systemd-run`.
+- An interrupted file is re-copied from the start, not from the last byte.
+- An outage can leave incomplete multipart uploads on S3: `rclone cleanup remote:bucket`.
+- For long copies, run inside `tmux` or via `systemd-run`.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
