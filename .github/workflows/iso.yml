@@ -1,0 +1,98 @@
+name: ISO
+
+# ISO Rocky Linux 9 + nfs2s3, installée puis démarrée dans une VM pour la tester.
+on:
+  workflow_dispatch:
+  push:
+    branches: ["feature/iso"]
+  workflow_call:
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: sudo apt-get update -q && sudo apt-get install -y -q rpm
+      - run: npm ci && npm run build
+        working-directory: web
+      - run: packaging/rpm/build-rpm.sh 1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: iso-rpm
+          path: dist/*.rpm
+
+  build-iso:
+    needs: rpm
+    runs-on: ubuntu-latest
+    container:
+      image: rockylinux:9
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: iso-rpm
+          path: dist
+      - name: Construction de l'ISO
+        run: iso/build-iso.sh dist/nfs2s3-*.rpm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfs2s3-iso
+          path: dist/*.iso
+          compression-level: 0
+
+  test-iso:
+    needs: build-iso
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nfs2s3-iso
+      - name: KVM et QEMU
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso
+          ls -l /dev/kvm
+      - name: Installation automatique dans une VM
+        run: |
+          ISO=$(ls nfs2s3-*.iso)
+          VOL=$(xorriso -indev "$ISO" -pvd_info 2>/dev/null | sed -n 's/^Volume Id *: //p')
+          echo "volume : $VOL"
+          xorriso -osirrox on -indev "$ISO" -extract /images/pxeboot/vmlinuz vmlinuz -extract /images/pxeboot/initrd.img initrd.img >/dev/null 2>&1
+          qemu-img create -f qcow2 disk.qcow2 20G
+          qemu-img create -f qcow2 data.qcow2 2G      # second disque : ne doit pas être touché
+          timeout 45m qemu-system-x86_64 -enable-kvm -m 3072 -smp 2 -nographic -no-reboot \
+            -kernel vmlinuz -initrd initrd.img \
+            -append "inst.stage2=hd:LABEL=$VOL inst.ks=hd:LABEL=$VOL:/ks.cfg console=ttyS0,115200 inst.text" \
+            -cdrom "$ISO" -drive file=disk.qcow2,if=virtio -drive file=data.qcow2,if=virtio \
+            -nic user,model=virtio-net-pci 2>&1 | tee install.log | grep -E --line-buffered "Installing|Starting|Running|error|Error|Configuring|kickstart|disque" | head -400
+          grep -q -i "reboot" install.log || { tail -80 install.log; exit 1; }
+      - name: Premier démarrage et interface HTTPS
+        run: |
+          qemu-system-x86_64 -enable-kvm -m 3072 -smp 2 -nographic \
+            -drive file=disk.qcow2,if=virtio -drive file=data.qcow2,if=virtio \
+            -nic user,model=virtio-net-pci,hostfwd=tcp::8443-:443,hostfwd=tcp::8080-:80 > boot.log 2>&1 &
+          for i in $(seq 1 90); do
+            if curl -skf https://localhost:8443/api/health; then echo; break; fi
+            sleep 5
+          done
+          curl -skf https://localhost:8443/api/health
+          curl -sk https://localhost:8443/ | grep -q '<div id="root">'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)" = 301
+          test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:8443/api/profiles)" = 401
+          sleep 20
+          grep -a "nfs2s3 - interface web" boot.log
+          echo "ISO OK"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: iso-test-logs
+          path: "*.log"
