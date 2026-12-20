@@ -69,15 +69,16 @@ jobs:
           xorriso -osirrox on -indev "$ISO" -extract /images/pxeboot/vmlinuz vmlinuz -extract /images/pxeboot/initrd.img initrd.img >/dev/null 2>&1
           qemu-img create -f qcow2 disk.qcow2 20G
           qemu-img create -f qcow2 data.qcow2 2G      # second disque : ne doit pas être touché
-          timeout 45m qemu-system-x86_64 -enable-kvm -m 3072 -smp 2 -nographic -no-reboot \
+          timeout 40m qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic -no-reboot \
             -kernel vmlinuz -initrd initrd.img \
-            -append "inst.stage2=hd:LABEL=$VOL inst.ks=hd:LABEL=$VOL:/ks.cfg console=ttyS0,115200 inst.text" \
+            -append "inst.stage2=hd:LABEL=$VOL inst.ks=hd:LABEL=$VOL:/ks.cfg console=ttyS0,115200 inst.text panic=5" \
             -cdrom "$ISO" -drive file=disk.qcow2,if=virtio -drive file=data.qcow2,if=virtio \
-            -nic user,model=virtio-net-pci 2>&1 | tee install.log | grep -E --line-buffered "Installing|Starting|Running|error|Error|Configuring|kickstart|disque" | head -400
-          grep -q -i "reboot" install.log || { tail -80 install.log; exit 1; }
+            -nic user,model=virtio-net-pci > install.log 2>&1 || true
+          grep -a -E "Installing|Running|rror|Configuring|disque|Missing|missing" install.log | tail -80
+          grep -a -q -i "reboot" install.log && ! grep -a -q "Kernel panic" install.log || { tail -120 install.log; exit 1; }
       - name: Premier démarrage et interface HTTPS
         run: |
-          qemu-system-x86_64 -enable-kvm -m 3072 -smp 2 -nographic \
+          qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic \
             -drive file=disk.qcow2,if=virtio -drive file=data.qcow2,if=virtio \
             -nic user,model=virtio-net-pci,hostfwd=tcp::8443-:443,hostfwd=tcp::8080-:80 > boot.log 2>&1 &
           for i in $(seq 1 90); do
