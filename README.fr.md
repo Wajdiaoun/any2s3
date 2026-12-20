@@ -34,7 +34,7 @@ sudo systemctl enable --now nfs2s3                    # interface sur http://127
 
 Le paquet crée l'utilisateur système `nfs2s3`, le service `nfs2s3.service` (durci), la configuration `/etc/nfs2s3/server.yaml` et l'état dans `/var/lib/nfs2s3`. La commande `nfs2s3`, lancée en root, s'exécute sous l'utilisateur `nfs2s3` pour que le service puisse relire ce qu'elle crée. Une mise à jour (`dnf upgrade ./nfs2s3-*.rpm`) garde la configuration et l'état ; une désinstallation garde l'état. L'utilisateur `nfs2s3` doit pouvoir lire les répertoires sources (groupe ou ACL).
 
-Le RPM est construit à chaque version par GitHub Actions (et testé dans Rocky Linux 9), ou à la main : `packaging/rpm/build-rpm.sh` (python3, pip et rpmbuild suffisent, sur n'importe quel Linux).
+Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) (construit et testé dans Rocky Linux 9 par GitHub Actions), ou se construit à la main : `packaging/rpm/build-rpm.sh` (python3, pip et rpmbuild suffisent, sur n'importe quel Linux).
 
 Sans RPM : `pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"` dans un environnement Python 3.11 ou 3.12.
 
@@ -152,7 +152,7 @@ Les tests couvrent notamment : `kill -9` en plein multipart puis reprise sans re
 
 Chaque évolution donne une nouvelle version, publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son RPM : on choisit sa version et on télécharge le paquet correspondant. Le détail des changements est dans le [CHANGELOG](CHANGELOG.md).
 
-Publier une version (mainteneur) : ajouter la section du CHANGELOG, puis `scripts/release.sh 0.2.1` et `git push origin main v0.2.1`. GitHub Actions construit le RPM, l'installe dans Rocky Linux 9 pour le tester, puis crée la release.
+Publier une version (mainteneur) : ajouter la section du CHANGELOG, puis `scripts/release.sh 0.2.1` et `git push origin main`. Dès qu'un nouveau numéro arrive sur `main`, GitHub Actions construit le RPM, l'installe dans Rocky Linux 9 pour le tester, puis crée le tag et la release avec le RPM.
 
 ## Ancien script
 
