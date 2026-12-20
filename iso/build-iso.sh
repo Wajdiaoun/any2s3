@@ -35,7 +35,7 @@ PKGS=(@core kernel nginx firewalld chrony openssh-server openssl curl nfs-utils 
       policycoreutils-python-utils glibc-langpack-fr glibc-langpack-en langpacks-core-fr
       lvm2 xfsprogs dosfstools grub2-pc grub2-pc-modules grub2-efi-x64 grub2-tools-efi shim-x64 efibootmgr
       python3.11 util-linux shadow-utils systemd)
-dnf install -y --installroot="$WORK/installroot" --releasever=9 --setopt=reposdir=/etc/yum.repos.d \
+dnf install -y --installroot="$WORK/installroot" --releasever=9 --setopt=reposdir=/etc/yum.repos.d --setopt=varsdir=/etc/dnf/vars \
     --setopt=install_weak_deps=False --setopt=cachedir="$WORK/cache" --downloadonly \
     --downloaddir="$REPO/Packages" "${PKGS[@]}" >/dev/null
 cp "$RPM" "$REPO/Packages/"
