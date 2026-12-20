@@ -32,6 +32,10 @@ sudo systemctl enable --now nfs2s3        # web UI on http://127.0.0.1:8080
 
 It creates the `nfs2s3` system user, a hardened systemd service, `/etc/nfs2s3/server.yaml` and `/var/lib/nfs2s3`. Built and tested in Rocky Linux 9 by GitHub Actions, or by hand with `packaging/rpm/build-rpm.sh`. See the [French README](README.fr.md) for the full reference.
 
+## Turnkey ISO (Rocky Linux 9)
+
+Each release also ships `nfs2s3-<version>-rocky9-x86_64.iso`: a fully automatic, offline install of Rocky Linux 9 + nfs2s3 (about 3 minutes). It **wipes the first disk only**. Default root password `nfs2s3`, which must be changed at first login; the web UI `admin` password is generated at first boot in `/root/nfs2s3-admin.txt`; HTTPS with a per-machine certificate; SELinux enforcing.
+
 ## Tests
 
 ```bash

@@ -2,6 +2,19 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.3.0] - 2026-12-20
+
+### Ajouté
+- ISO d'installation clé en main : Rocky Linux 9 + nfs2s3, installation entièrement automatique et hors ligne (environ 3 minutes), jointe à chaque release.
+  - seul le premier disque est effacé, les autres ne sont pas touchés ;
+  - mot de passe root par défaut `nfs2s3`, à changer obligatoirement à la première connexion ;
+  - au premier démarrage : certificat HTTPS propre à la machine, nginx en HTTPS, compte `admin` de l'interface avec un mot de passe aléatoire (`/root/nfs2s3-admin.txt`), adresse affichée sur la console ;
+  - SELinux actif, pare-feu limité à SSH, HTTP (redirigé) et HTTPS.
+- Chaque ISO est testée avant publication : installation dans une VM, démarrage, interface HTTPS joignable.
+
+### Corrigé
+- Exemple de configuration nginx compatible avec nginx 1.20 (version de RHEL 9).
+
 ## [0.2.0] - 2026-12-20
 
 ### Ajouté

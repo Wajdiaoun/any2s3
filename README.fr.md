@@ -22,6 +22,20 @@ Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (
 
 L'outil n'impose aucune limite : la taille de part s'agrandit automatiquement pour rester sous 10 000 parts (par exemple environ 525 Mio pour un fichier de 5 Tio). La seule limite est celle du stockage cible pour **un objet** : 5 Tio sur AWS (réglage `copy.max_object_size`, à augmenter si votre stockage accepte plus). Un fichier qui la dépasse est signalé clairement, sans rien envoyer.
 
+## ISO clé en main (Rocky Linux 9)
+
+Chaque [release](https://github.com/Wajdiaoun/nfs2s3/releases) fournit aussi `nfs2s3-<version>-rocky9-x86_64.iso` (~1,8 Go) : une installation complète de Rocky Linux 9 avec nfs2s3, sans aucune question et sans accès internet.
+
+1. Démarrer une VM (2 vCPU, 4 Go de RAM, disque de 20 Go minimum) ou un serveur sur l'ISO. **Le premier disque est entièrement effacé** ; les disques suivants ne sont pas touchés.
+2. L'installation dure environ 3 minutes, puis la machine redémarre.
+3. La console affiche l'adresse de l'interface : `https://<adresse>/`.
+4. Connexion console : `root` / `nfs2s3`. Un nouveau mot de passe est demandé immédiatement.
+5. Le compte `admin` de l'interface et son mot de passe aléatoire sont dans `/root/nfs2s3-admin.txt`.
+
+Le réseau est en DHCP (à fixer ensuite avec `nmtui`), le clavier en français, le fuseau Europe/Paris. Le certificat HTTPS est autosigné et propre à chaque machine : le remplacer par celui de la CA interne dans `/etc/pki/tls/certs/nfs2s3.crt` et `/etc/pki/tls/private/nfs2s3.key`. Pour se connecter en SSH, créer un utilisateur (la connexion root par mot de passe reste désactivée, comme sur RHEL). Les firmwares matériels ne sont pas inclus pour garder l'ISO sous 2 Go : sur un serveur physique dont la carte réseau en a besoin, `dnf install linux-firmware`.
+
+Construire l'ISO soi-même (sur Rocky/RHEL 9, en root) : `iso/build-iso.sh dist/nfs2s3-<version>-1.el9.x86_64.rpm`.
+
 ## Installation (RHEL 9)
 
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
