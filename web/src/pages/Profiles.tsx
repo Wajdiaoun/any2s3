@@ -75,6 +75,7 @@ export default function Profiles() {
                   <td>{p.job && <Status status={p.job.status} />}</td>
                   <td style={{ whiteSpace: "nowrap" }}>
                     {can(me, "operator") && <Link to={`/profiles/${p.name}/edit`} style={{ fontWeight: 600, fontSize: 13, marginRight: 12 }}>Modifier</Link>}
+                    {!p.invalid && <Link to={`/profiles/${p.name}/planning`} style={{ fontWeight: 600, fontSize: 13, marginRight: 12 }}>Planning</Link>}
                     <a href={`/api/profiles/${p.name}/export`} style={{ fontWeight: 600, fontSize: 13 }}>YAML</a>
                   </td>
                 </tr>

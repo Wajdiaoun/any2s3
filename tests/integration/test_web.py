@@ -189,6 +189,45 @@ def test_job_pause_resume_stop(server, s3_endpoint, bucket):
     assert {"job_start", "job_pause", "job_resume", "job_stop"} <= set(actions)
 
 
+def test_schedule_changed_while_running(server, s3_endpoint, bucket):
+    """Le planning se modifie pendant la copie et s'applique immédiatement (sans arrêter la tâche)."""
+    c, tmp = server
+    src = tmp / "src"
+    write_file(src / "gros.bin", 40 * MiB, 2)
+    login(c, "olivier")
+    c.put("/api/profiles/plan", json=profile_body(src, s3_endpoint, bucket, rate="4MiB/s", workers=1, part_concurrency=1), headers=H)
+    c.post("/api/jobs/plan/start", json={}, headers=H)
+    time.sleep(1.5)
+    assert c.put("/api/profiles/plan", json=profile_body(src, s3_endpoint, bucket), headers=H).status_code == 409
+    pause = {"timezone": "UTC", "windows": [{"days": ["all"], "from": "00:00", "to": "00:00", "rate": "pause"}]}
+    r = c.put("/api/profiles/plan/schedule", json=pause, headers=H)
+    assert r.status_code == 200, r.text
+    assert r.json()["applied_to_running_job"] is True
+    st = c.get("/api/jobs/plan").json()
+    assert st["status"] == "scheduled_pause" and st["rate_limit"] == 0
+    assert c.get("/api/profiles/plan").json()["schedule"]["windows"][0]["rate"] == "pause"
+    summary = [p for p in c.get("/api/profiles").json() if p["name"] == "plan"][0]
+    assert summary["schedule"]["windows"][0]["from"] == "00:00" and summary["rate"] == "4MiB/s"
+    # plage invalide refusée, planning inchangé
+    bad = {"windows": [{"days": ["lundi"], "from": "25:00", "to": "08:00", "rate": "pause"}]}
+    assert c.put("/api/profiles/plan/schedule", json=bad, headers=H).status_code == 422
+    assert c.get("/api/jobs/plan").json()["rate_limit"] == 0
+    # lecture seule : refusé
+    login(c, "victor")
+    assert c.put("/api/profiles/plan/schedule", json={"windows": []}, headers=H).status_code == 403
+    login(c, "olivier")
+    r = c.put("/api/profiles/plan/schedule", json={"timezone": "UTC", "windows": []}, headers=H)
+    assert r.json()["applied_to_running_job"] is True
+    st = c.get("/api/jobs/plan").json()
+    assert st["rate_limit"] == 4 * MiB and st["status"] == "throttled"
+    c.post("/api/jobs/plan/stop", headers=H)
+    wait_done(c, "plan")
+    r = c.put("/api/profiles/plan/schedule", json=pause, headers=H)
+    assert r.status_code == 200 and r.json()["applied_to_running_job"] is False
+    actions = [a["action"] for a in (login(c, "alice").get("/api/audit").json())]
+    assert "schedule_update" in actions
+
+
 def test_simulate_schedule(server):
     c, tmp = server
     login(c, "victor")

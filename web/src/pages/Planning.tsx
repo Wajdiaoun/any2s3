@@ -4,11 +4,11 @@ import { api, ApiError, JobState, ProfileData, Window } from "../api";
 import { usePoll, useToast } from "../components/ui";
 import { size, when } from "../format";
 
-const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-const DAY_LABELS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+export const DAY_LABELS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
 const HOUR_PX = 20;
 
-function expandDays(spec: string[]): number[] {
+export function expandDays(spec: string[]): number[] {
   const out = new Set<number>();
   for (const item of spec) {
     for (const tok of item.toLowerCase().split(",").map((t) => t.trim()).filter(Boolean)) {
@@ -24,12 +24,12 @@ function expandDays(spec: string[]): number[] {
 }
 const minutes = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + (m || 0); };
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
-const kind = (rate: string) => (/^(pause|0)$/i.test(rate.trim()) ? "pause" : /^(unlimited|illimit|off|$)/i.test(rate.trim()) ? "free" : "lim");
-const rateLabel = (rate: string) => ({ pause: "Pause", free: "Illimité", lim: rate }[kind(rate)]);
+export const kind = (rate: string) => (/^(pause|0)$/i.test(rate.trim()) ? "pause" : /^(unlimited|illimit|off|$)/i.test(rate.trim()) ? "free" : "lim");
+export const rateLabel = (rate: string) => ({ pause: "Pause", free: "Illimité", lim: rate }[kind(rate)]);
 
-interface Seg { win: number; day: number; start: number; end: number }
+export interface Seg { win: number; day: number; start: number; end: number }
 
-function segments(windows: Window[]): Seg[] {
+export function segments(windows: Window[]): Seg[] {
   const out: Seg[] = [];
   windows.forEach((w, i) => {
     const s = minutes(w.from), e = minutes(w.to);
@@ -97,6 +97,10 @@ export default function Planning() {
     setDrag({ day, a: h, b: h });
   };
   const onMove = (day: number) => (e: MouseEvent<HTMLDivElement>) => { if (drag && drag.day === day) setDrag({ ...drag, b: hourAt(e) }); };
+  const addWindow = () => {
+    setWindows((ws) => { setSel(ws.length); return [...ws, { days: ["mon", "tue", "wed", "thu", "fri"], from: "08:00", to: "19:00", rate: "pause" }]; });
+    setDirty(true);
+  };
   const onUp = () => {
     if (!drag) return;
     let a = Math.min(drag.a, drag.b), b = Math.max(drag.a, drag.b);
@@ -110,13 +114,14 @@ export default function Planning() {
   const save = async () => {
     if (!profile) return;
     try {
-      const saved = await api.put<ProfileData>(`/api/profiles/${encodeURIComponent(name)}`, { ...profile, schedule: { ...(profile.schedule || {}), windows } });
-      setProfile(saved);
+      const r = await api.put<{ schedule: ProfileData["schedule"]; applied_to_running_job: boolean }>(
+        `/api/profiles/${encodeURIComponent(name)}/schedule`, { ...(profile.schedule || {}), windows });
+      setProfile({ ...profile, schedule: r.schedule });
       setDirty(false);
-      toast("Planning enregistré : appliqué dans les 15 secondes si la tâche tourne");
+      toast(r.applied_to_running_job ? "Planning enregistré et appliqué tout de suite à la copie en cours" : "Planning enregistré");
     } catch (e) {
       const ae = e as ApiError;
-      toast(ae.status === 409 ? "La tâche tourne : arrêtez-la pour modifier le planning (le profil est verrouillé pendant la copie)" : ae.message, true);
+      toast(ae.details?.length ? "Une plage est invalide : vérifiez les heures (HH:MM) et le débit" : ae.message, true);
     }
   };
 
@@ -126,10 +131,13 @@ export default function Planning() {
 
   return (
     <>
-      <div className="crumbs"><Link to="/profiles">Profils</Link> / <Link to={`/jobs/${name}`}>{name}</Link> / Planning</div>
+      <div className="crumbs"><Link to="/planning">Planning</Link> / <Link to={`/jobs/${name}`}>{name}</Link></div>
       <header className="page-head">
-        <div><h1>Planning de {name}</h1><p>Glissez dans une colonne pour créer une plage, cliquez sur une plage pour la modifier. Fuseau : {profile.schedule?.timezone || "Europe/Paris"}.</p></div>
-        <button className="btn primary" onClick={save} disabled={!dirty}>Enregistrer</button>
+        <div><h1>Planning de {name}</h1><p>Pauses et limites de débit par plage horaire. Glissez dans une colonne ou utilisez « Ajouter une plage », puis cliquez sur une plage pour la modifier. Modifiable pendant la copie : appliqué dès l'enregistrement. Fuseau : {profile.schedule?.timezone || "Europe/Paris"}.</p></div>
+        <div className="btn-row">
+          <button className="btn" onClick={addWindow}>Ajouter une plage</button>
+          <button className="btn primary" onClick={save} disabled={!dirty}>Enregistrer</button>
+        </div>
       </header>
       <div className="row">
         <section className="card" style={{ flex: "2 1 640px", minWidth: 0 }} aria-labelledby="h-sem">
@@ -174,7 +182,7 @@ export default function Planning() {
         <aside className="col-1">
           <section className="card" aria-labelledby="h-plage">
             <h2 id="h-plage">{w ? "Plage sélectionnée" : "Aucune plage sélectionnée"}</h2>
-            {!w && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{windows.length} plage(s). Glissez dans la grille pour en créer une.</p>}
+            {!w && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{windows.length} plage(s). Glissez dans la grille ou cliquez sur « Ajouter une plage ».</p>}
             {w && sel !== null && (
               <>
                 <fieldset style={{ border: 0, margin: 0, padding: 0 }}>

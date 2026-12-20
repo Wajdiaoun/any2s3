@@ -158,13 +158,16 @@ export default function ProfileEdit() {
         </div>
         <div className="btn-row">
           {!isNew && <a className="btn" href={`/api/profiles/${name}/export`}>Exporter YAML</a>}
-          {!isNew && <Link className="btn" to={`/profiles/${name}/planning`}>Planning</Link>}
+          {!isNew && <Link className="btn" to={`/profiles/${name}/planning`}><Icon name="cal" />Planning</Link>}
           <button className="btn primary" onClick={save} disabled={saving}>Enregistrer</button>
         </div>
       </header>
 
       <div className="row">
         <div className="col-2">
+          {isNew && (
+            <div className="banner ok" role="note" style={{ marginBottom: 16 }}>Le planning (pauses et limites de débit par plage horaire) se règle juste après l'enregistrement : bouton « Planning » en haut de cette page, ou menu « Planning ».</div>
+          )}
           {isNew && (
             <section className="card">
               <div className="field"><label htmlFor="name">Nom du profil</label><input id="name" value={p.name} onChange={set("name")} placeholder="projets-marseille" /><div className="hint">Lettres, chiffres, . _ - ; ce nom identifie aussi la tâche.</div>{err("name")}</div>

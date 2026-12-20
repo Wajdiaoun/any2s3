@@ -177,7 +177,9 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def profile_summary(p: Profile) -> dict:
         st = jobs.state(p.name)
         return {"name": p.name, "source": p.source.path, "endpoint": p.destination.endpoint,
-                "bucket": p.destination.bucket, "prefix": p.destination.prefix, "job": st}
+                "bucket": p.destination.bucket, "prefix": p.destination.prefix, "job": st,
+                "rate": p.copy_.rate,
+                "schedule": p.schedule.model_dump(by_alias=True)}
 
     @app.get("/api/profiles")
     def list_profiles(user: User = Depends(viewer)):
@@ -205,6 +207,19 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         profiles.save(p)
         db.audit(user.username, "profile_update" if existed else "profile_create", name)
         return p.model_dump(by_alias=True, exclude_none=True)
+
+    @app.put("/api/profiles/{name}/schedule")
+    def write_schedule(name: str, body: dict, user: User = Depends(operator)):
+        """Planning seul : modifiable même pendant la copie, appliqué immédiatement."""
+        p = get_profile(name)
+        try:
+            p = Profile.model_validate({**p.model_dump(by_alias=True, exclude_none=True), "schedule": body})
+        except ValidationError as exc:
+            raise HTTPException(422, _validation_detail(exc))
+        profiles.save(p)
+        applied = jobs.set_schedule(name, p.schedule)
+        db.audit(user.username, "schedule_update", f"{name} ({len(p.schedule.windows)} plage(s))")
+        return {"schedule": p.schedule.model_dump(by_alias=True), "applied_to_running_job": applied}
 
     @app.delete("/api/profiles/{name}")
     def delete_profile(name: str, user: User = Depends(operator)):

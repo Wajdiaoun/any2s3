@@ -1,11 +1,12 @@
 import { createContext, FormEvent, ReactNode, useContext, useEffect, useState } from "react";
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api, Me, Role } from "./api";
 import { Icon, Logo, ToastProvider } from "./components/ui";
 import Admin from "./pages/Admin";
 import Dashboard from "./pages/Dashboard";
 import JobPage from "./pages/Job";
 import Planning from "./pages/Planning";
+import PlanningIndex from "./pages/PlanningIndex";
 import ProfileEdit from "./pages/ProfileEdit";
 import Profiles from "./pages/Profiles";
 
@@ -47,12 +48,15 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
 }
 
 function Shell({ me, children, onLogout }: { me: Me; children: ReactNode; onLogout: () => void }) {
+  const { pathname } = useLocation();
+  const inPlanning = pathname.startsWith("/planning") || pathname.endsWith("/planning");
   return (
     <div className="shell">
       <nav className="side" aria-label="Navigation principale">
         <div className="brand"><Logo />nfs2s3</div>
         <NavLink to="/" end><Icon name="dash" />Tableau de bord</NavLink>
-        <NavLink to="/profiles"><Icon name="file" />Profils et tâches</NavLink>
+        <NavLink to="/profiles" className={({ isActive }) => (isActive && !inPlanning ? "active" : "")}><Icon name="file" />Profils et tâches</NavLink>
+        <NavLink to="/planning" className={() => (inPlanning ? "active" : "")}><Icon name="cal" />Planning</NavLink>
         {can(me, "admin") && <NavLink to="/admin"><Icon name="user" />Administration</NavLink>}
         <div className="side-foot">
           <div><strong>{me.username}</strong> · {me.role}</div>
@@ -89,6 +93,7 @@ export default function App() {
               <Route path="/profiles" element={<Profiles />} />
               <Route path="/profiles/new" element={<ProfileEdit />} />
               <Route path="/profiles/:name/edit" element={<ProfileEdit />} />
+              <Route path="/planning" element={<PlanningIndex />} />
               <Route path="/profiles/:name/planning" element={<Planning />} />
               <Route path="/jobs/:name" element={<JobPage />} />
               <Route path="/admin" element={can(me, "admin") ? <Admin /> : <Navigate to="/" />} />
