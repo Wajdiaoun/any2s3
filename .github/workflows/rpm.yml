@@ -34,7 +34,7 @@ jobs:
           python-version: "3.11"
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
       - run: sudo apt-get update -q && sudo apt-get install -y -q rpm
       - name: Interface web
         working-directory: web

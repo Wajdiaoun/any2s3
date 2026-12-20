@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import sqlite3
 import threading
 import time
 from logging.handlers import RotatingFileHandler
@@ -135,9 +136,14 @@ class JobManager:
         jp = self.journal_path(name)
         if not jp.exists():
             return {}
-        j = J.Journal(jp)
+        try:
+            j = J.Journal(jp, readonly=True)
+        except sqlite3.Error:
+            return {}
         try:
             return {k: {"files": n, "bytes": b} for k, (n, b) in j.counts().items()}
+        except sqlite3.Error:  # journal en cours de création par la tâche
+            return {}
         finally:
             j.close()
 
@@ -210,7 +216,10 @@ class JobManager:
         jp = self.journal_path(name)
         if not jp.exists():
             return []
-        j = J.Journal(jp)
+        try:
+            j = J.Journal(jp, readonly=True)
+        except sqlite3.Error:
+            return []
         try:
             out = []
             for i, r in enumerate(j.iter_files((status,))):
@@ -221,6 +230,8 @@ class JobManager:
                 out.append({"id": r.id, "path": display_path(r.relpath), "key": r.key, "size": r.size,
                             "error": r.error, "attempts": r.attempts, "sha256": r.sha256})
             return out
+        except sqlite3.Error:
+            return []
         finally:
             j.close()
 
