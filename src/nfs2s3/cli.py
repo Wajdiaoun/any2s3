@@ -265,7 +265,7 @@ def cmd_status(args) -> int:
     if not job.journal_path.exists():
         print("aucun lancement pour cette tâche")
         return EXIT_OK
-    j = J.Journal(job.journal_path)
+    j = J.Journal(job.journal_path, readonly=True)
     try:
         counts = j.counts()
         if args.json:
@@ -291,7 +291,7 @@ def cmd_failed(args) -> int:
     if not job.journal_path.exists():
         print("aucun lancement pour cette tâche")
         return EXIT_OK
-    j = J.Journal(job.journal_path)
+    j = J.Journal(job.journal_path, readonly=True)
     try:
         rows = j.failed_files(limit=args.limit)
         for r in rows:

@@ -50,8 +50,13 @@ browse_roots:            # répertoires que l'explorateur de l'interface peut pa
   - /mnt
 resume_on_start: true    # relance les tâches interrompues par un arrêt du service ou un reboot
 EOF
-python3 -c "import sys; sys.path.insert(0, '$ROOT/src'); from nfs2s3.cli import TEMPLATE; print(TEMPLATE.format(name='exemple'), end='')" \
-    > "$STAGE/profil-exemple.yaml"
+# modèle de profil, extrait du code sans l'importer (aucune dépendance requise ici)
+python3 - "$ROOT/src/nfs2s3/cli.py" > "$STAGE/profil-exemple.yaml" <<'PY'
+import ast, sys
+tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
+tpl = next(n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "TEMPLATE")
+print(tpl.format(name="exemple"), end="")
+PY
 
 tar -C "$WORK" -czf "$WORK/nfs2s3-$VERSION-staging.tar.gz" staging
 
