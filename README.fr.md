@@ -64,6 +64,10 @@ Avec un remote déjà défini dans `rclone.conf` : `-d remote:mon-bucket/prefixe
 - Une coupure peut laisser des envois multipart incomplets sur S3 : `rclone cleanup remote:bucket`.
 - Pour une longue copie, lancer dans `tmux` ou via `systemd-run`.
 
+## Feuille de route
+
+Une application web (moteur Python, API, interface, plusieurs movers, certificat de migration) est en conception : voir le [document de conception](docs/CONCEPTION.md).
+
 ## Licence
 
 MIT — voir [LICENSE](LICENSE).
