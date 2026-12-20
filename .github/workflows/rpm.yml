@@ -76,8 +76,13 @@ jobs:
           rpm -e nfs2s3
           test -f /var/lib/nfs2s3/server.db
 
-  release:
+  iso:
     needs: [build, install-rocky9]
+    if: needs.build.outputs.publish == 'true'
+    uses: ./.github/workflows/iso.yml
+
+  release:
+    needs: [build, install-rocky9, iso]
     if: needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -87,12 +92,21 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           name: nfs2s3-rpm
+      - uses: actions/download-artifact@v4
+        with:
+          name: nfs2s3-iso
       - name: Notes de version (section du CHANGELOG)
         env:
           V: ${{ needs.build.outputs.version }}
         run: |
           awk -v v="$V" '$0 ~ "^## \\[?"v"\\]?" {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
-          printf '\n---\nInstallation sur RHEL 9 : `sudo dnf install ./nfs2s3-%s-1.el9.x86_64.rpm`\n' "$V" >> notes.md
+          cat >> notes.md <<EOF
+
+          ---
+          **Téléchargements**
+          - \`nfs2s3-$V-1.el9.x86_64.rpm\` : paquet pour un RHEL / Rocky / Alma 9 existant (\`sudo dnf install ./nfs2s3-$V-1.el9.x86_64.rpm\`).
+          - \`nfs2s3-$V-rocky9-x86_64.iso\` : installation complète clé en main (Rocky Linux 9 + nfs2s3), **efface le premier disque**. Mot de passe root par défaut : \`nfs2s3\` (changement obligatoire à la première connexion). Compte admin de l'interface : \`/root/nfs2s3-admin.txt\`.
+          EOF
           cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
@@ -100,4 +114,6 @@ jobs:
           target_commitish: ${{ github.sha }}
           name: nfs2s3 ${{ needs.build.outputs.version }}
           body_path: notes.md
-          files: nfs2s3-*.rpm
+          files: |
+            nfs2s3-*.rpm
+            nfs2s3-*.iso

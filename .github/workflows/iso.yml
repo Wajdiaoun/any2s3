@@ -3,8 +3,6 @@ name: ISO
 # ISO Rocky Linux 9 + nfs2s3, installée puis démarrée dans une VM pour la tester.
 on:
   workflow_dispatch:
-  push:
-    branches: ["feature/iso"]
   workflow_call:
 
 jobs:
@@ -76,6 +74,10 @@ jobs:
             -nic user,model=virtio-net-pci > install.log 2>&1 || true
           grep -a -E "Installing|Running|rror|Configuring|disque|Missing|missing" install.log | tail -80
           grep -a -q -i "reboot" install.log && ! grep -a -q "Kernel panic" install.log || { tail -120 install.log; exit 1; }
+          grep -a "disque choisi" install.log || true
+          # le second disque ne doit pas avoir été touché
+          USED=$(qemu-img info --output=json data.qcow2 | python3 -c 'import json,sys; print(json.load(sys.stdin)["actual-size"])')
+          echo "second disque : $USED octets écrits"; test "$USED" -lt 1048576
       - name: Premier démarrage et interface HTTPS
         run: |
           qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic \
