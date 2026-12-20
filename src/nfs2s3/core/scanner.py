@@ -31,11 +31,12 @@ class ScanStats:
     dirs: int = 0
     errors: list[str] = field(default_factory=list)
     seconds: float = 0.0
+    current: str = ""        # dernier répertoire parcouru (affichage en direct)
 
 
 def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_symlinks: bool,
          min_age: float, threads: int = 8, stop: threading.Event | None = None,
-         progress=None) -> tuple[ScanStats, list[int]]:
+         progress=None, thread_prefix: str = "") -> tuple[ScanStats, list[int]]:
     """Scanne `root`, met le journal à jour, renvoie (stats, uploads devenus obsolètes)."""
     t0 = time.time()
     root_b = os.fsencode(os.path.abspath(root))
@@ -128,7 +129,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
             finally:
                 if batch:
                     results.put(("batch", batch))
-                results.put(("dir", subdirs))
+                results.put(("dir", rel_dir))
                 with pending_lock:
                     pending[0] -= 1
                     if pending[0] == 0:
@@ -136,7 +137,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                             dirs.put(None)
                         results.put(("end", None))
 
-    workers = [threading.Thread(target=worker, name=f"scan-{i}", daemon=True) for i in range(threads)]
+    workers = [threading.Thread(target=worker, name=f"{thread_prefix}scan-{i}", daemon=True) for i in range(threads)]
     for w in workers:
         w.start()
 
@@ -149,6 +150,10 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
             stats.errors.append(payload)
         elif kind == "dir":
             stats.dirs += 1
+            stats.current = display_path(payload) or "."
+            stats.seconds = time.time() - t0
+            if progress:
+                progress(stats)
         elif kind == "batch":
             stale += jrnl.upsert_scanned(scan_id, payload)
             for e in payload:
@@ -159,6 +164,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                 else:
                     stats.files += 1
                     stats.bytes += e[1]
+            stats.seconds = time.time() - t0
             if progress:
                 progress(stats)
     for w in workers:

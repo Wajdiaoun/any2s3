@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2   # 2 : heures de début et de fin de copie de chaque fichier
 
 # Statuts d'un fichier
 PENDING = "pending"          # à copier
@@ -107,6 +107,7 @@ class Journal:
         if readonly:
             self._db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False,
                                        isolation_level=None, timeout=60)
+            self.has_times = self._has_times()
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None, timeout=60)
@@ -119,13 +120,27 @@ class Journal:
                 self._db.execute("PRAGMA synchronous=NORMAL")
                 self._db.execute("PRAGMA foreign_keys=ON")
                 self._db.executescript(_SCHEMA)
-                if self.get_meta("schema_version") is None:
-                    self.set_meta("schema_version", str(SCHEMA_VERSION))
+                self._migrate()
                 break
             except sqlite3.OperationalError as exc:
                 if "locked" not in str(exc) or time.monotonic() > deadline:
                     raise
                 time.sleep(0.1)
+
+    def _has_times(self) -> bool:
+        try:
+            cols = {r[1] for r in self._db.execute("PRAGMA table_info(files)").fetchall()}
+        except sqlite3.Error:
+            return False
+        return "finished" in cols
+
+    def _migrate(self) -> None:
+        if not self._has_times():
+            self._db.execute("ALTER TABLE files ADD COLUMN started REAL")
+            self._db.execute("ALTER TABLE files ADD COLUMN finished REAL")
+        self._db.execute("CREATE INDEX IF NOT EXISTS files_finished ON files(finished)")
+        self.set_meta("schema_version", str(SCHEMA_VERSION))
+        self.has_times = True
 
     def close(self) -> None:
         with self._lock:
@@ -234,12 +249,15 @@ class Journal:
         return FileRow(*r)
 
     def set_status(self, fid: int, status: str, error: str | None = None, *, sha256: str | None = None,
-                   etag: str | None = None, attempt: bool = False) -> None:
+                   etag: str | None = None, attempt: bool = False, started: float | None = None) -> None:
+        """Statut d'un fichier ; une fin (copié, identique, échec) est horodatée."""
+        now = time.time()
+        finished = now if status in (DONE, SKIPPED, FAILED) else None
         with self._lock:
             self._db.execute(
                 "UPDATE files SET status=?, error=?, sha256=COALESCE(?, sha256), etag=COALESCE(?, etag),"
-                " attempts=attempts+?, updated=? WHERE id=?",
-                (status, error, sha256, etag, int(attempt), time.time(), fid))
+                " attempts=attempts+?, updated=?, started=COALESCE(?, started), finished=? WHERE id=?",
+                (status, error, sha256, etag, int(attempt), now, started, finished, fid))
 
     def set_sha256(self, fid: int, sha256: str) -> None:
         with self._lock:
@@ -274,6 +292,39 @@ class Journal:
             rows = self._db.execute(q, params).fetchall()
         for r in rows:
             yield FileRow(*r)
+
+    def list_files(self, statuses: tuple[str, ...] | None = None, *, search: str = "", order: str = "recent",
+                   limit: int = 100, offset: int = 0) -> list[dict]:
+        """Fichiers pour l'interface : filtre par statut et par texte, tri, pagination.
+
+        order : recent (dernières copies d'abord), path, size (plus gros d'abord).
+        """
+        times = "started, finished" if self.has_times else "NULL, NULL"
+        q = f"SELECT id, relpath, size, mtime_ns, key, status, sha256, attempts, error, {times} FROM files"
+        where, params = [], []
+        if statuses:
+            where.append(f"status IN ({','.join('?' * len(statuses))})")
+            params += list(statuses)
+        if search:
+            esc = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            where.append("CAST(relpath AS TEXT) LIKE ? ESCAPE '\\'")
+            params.append(f"%{esc}%")
+        if where:
+            q += " WHERE " + " AND ".join(where)
+        if order == "recent" and self.has_times:
+            q += " ORDER BY finished IS NULL, finished DESC, id DESC"
+        elif order == "size":
+            q += " ORDER BY size DESC, id"
+        elif order == "path":
+            q += " ORDER BY relpath"
+        else:
+            q += " ORDER BY id"
+        q += " LIMIT ? OFFSET ?"
+        params += [int(limit), int(offset)]
+        with self._lock:
+            rows = self._db.execute(q, params).fetchall()
+        return [{"id": r[0], "relpath": r[1], "size": r[2], "mtime_ns": r[3], "key": r[4], "status": r[5],
+                 "sha256": r[6], "attempts": r[7], "error": r[8], "started": r[9], "finished": r[10]} for r in rows]
 
     # --- multipart ----------------------------------------------------------
     def get_upload(self, fid: int) -> UploadRow | None:

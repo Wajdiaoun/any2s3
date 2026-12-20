@@ -76,7 +76,22 @@ def _load_profile(path: str) -> Profile:
         raise SystemExit(f"profil invalide : {exc}")
 
 
-def _setup_logging(job_dir: Path | None, verbose: bool, console: bool = True) -> Path | None:
+class _LevelFilter(logging.Filter):
+    """Niveau de journal du profil (errors, normal, files, debug) pour le fichier d'un lancement."""
+
+    def __init__(self, level: str):
+        super().__init__()
+        self.level = level
+        self.threshold = {"errors": logging.WARNING, "debug": logging.DEBUG}.get(level, logging.INFO)
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if record.name == "nfs2s3.files":
+            return self.level in ("files", "debug")
+        return record.levelno >= self.threshold
+
+
+def _setup_logging(job_dir: Path | None, verbose: bool, console: bool = True, *, run_id: str | None = None,
+                   level: str = "normal") -> Path | None:
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     for h in list(root.handlers):
@@ -84,15 +99,17 @@ def _setup_logging(job_dir: Path | None, verbose: bool, console: bool = True) ->
     logfile = None
     if job_dir is not None:
         (job_dir / "logs").mkdir(parents=True, exist_ok=True)
-        logfile = job_dir / "logs" / f"run-{datetime.now():%Y%m%d-%H%M%S}.log"
+        logfile = job_dir / "logs" / f"{run_id or datetime.now().strftime('%Y%m%d-%H%M%S')}.log"
         fh = logging.FileHandler(logfile, encoding="utf-8")
-        fh.setLevel(logging.DEBUG if verbose else logging.INFO)
-        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s %(name)s : %(message)s"))
+        fh.setLevel(logging.DEBUG)
+        fh.addFilter(_LevelFilter("debug" if verbose else level))
+        fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s : %(message)s"))
         root.addHandler(fh)
     if console:
         ch = logging.StreamHandler(sys.stderr)
         ch.setLevel(logging.INFO if verbose else logging.WARNING)
         ch.setFormatter(logging.Formatter("%(levelname)s %(message)s"))
+        ch.addFilter(lambda r: r.name != "nfs2s3.files")
         root.addHandler(ch)
     for noisy in ("botocore", "boto3", "urllib3", "s3transfer"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
@@ -108,7 +125,7 @@ def cmd_run(args) -> int:
     profile = _load_profile(args.profile)
     job = Job(profile, args.state_dir, store=_store(args))
     interactive = sys.stdout.isatty() and not args.no_progress
-    logfile = _setup_logging(job.dir, args.verbose, console=True)
+    logfile = _setup_logging(job.dir, args.verbose, console=True, run_id=job.run_id, level=profile.logs.level)
 
     hits = {"n": 0}
 
@@ -134,7 +151,8 @@ def _run_job(job: Job, args, interactive: bool, logfile) -> int:
 
     def runner():
         try:
-            result_box["result"] = job.run(dry_run=args.dry_run, reset=args.reset, retry_failed=args.retry_failed)
+            result_box["result"] = job.run(dry_run=args.dry_run, reset=args.reset, retry_failed=args.retry_failed,
+                                             keep_target=args.keep_journal)
         except BaseException as exc:  # noqa: BLE001
             result_box["error"] = exc
 
@@ -202,14 +220,18 @@ def _live_progress(job: Job, thread: threading.Thread) -> None:
 
     def render():
         s = job.stats
-        if job.phase == "scan":
-            ss = job.scan_stats
+        if job.phase in ("init", "connect", "scan", "prepare"):
+            ss = job.scan_live
             bar.update(task, description="scan", total=None)
-            return Group(bar, Text("parcours de la source…"))
+            if ss is None:
+                return Group(bar, Text("connexion au S3…" if job.phase in ("init", "connect") else "parcours de la source…"))
+            return Group(bar, Text(f"parcours de la source : {ss.files} fichiers ({human_size(ss.bytes)}) dans "
+                                   f"{ss.dirs} répertoires — {ss.current[-70:]}"))
+        live = s.progress_live
         if job.phase in ("copy", "finishing", "done"):
-            bar.update(task, description="copie", total=max(job.total_bytes, 1), completed=min(s.progress_bytes, job.total_bytes))
+            bar.update(task, description="copie", total=max(job.total_bytes, 1), completed=min(live, job.total_bytes))
         lines = [
-            f"{human_size(s.progress_bytes)} / {human_size(job.total_bytes)}   "
+            f"{human_size(live)} / {human_size(job.total_bytes)}   "
             f"fichiers {s.files_done + s.files_skipped}/{job.total_files}   "
             f"identiques {s.files_skipped}   échecs {s.files_failed}",
             f"débit {human_speed(job.throughput.rate)}   plafond actuel {human_rate(job.limiter.rate)}   "
@@ -304,22 +326,24 @@ def cmd_failed(args) -> int:
 
 
 def cmd_test(args) -> int:
-    from .core.probe import probe
-    from .core.s3client import make_client
+    from .core.probe import Probe
 
     profile = _load_profile(args.profile)
     _setup_logging(None, args.verbose)
-    try:
-        client = make_client(profile, _store(args))
-    except Exception as exc:  # noqa: BLE001
-        print(f"ERREUR : {exc}", file=sys.stderr)
-        return EXIT_USAGE
-    ok = True
-    for chk in probe(profile, client):
-        mark = "OK " if chk.ok else "ÉCHEC"
-        print(f"[{mark}] {chk.name}" + (f" — {chk.detail}" if chk.detail else ""))
-        ok &= chk.ok
-    return EXIT_OK if ok else EXIT_FAILED
+    marks = {"ok": "OK   ", "warn": "ATTENTION", "fail": "ÉCHEC", "skip": "—    "}
+
+    def show(step):
+        line = f"[{marks.get(step.status, step.status)}] {step.label}"
+        if step.detail:
+            line += f" — {step.detail}"
+        print(line, flush=True)
+        if step.hint:
+            print(f"         conseil : {step.hint}", flush=True)
+
+    res = Probe(profile, _store(args), on_change=show).run()
+    print(f"\n{'Tout est prêt' if res['ok'] else str(res['failures']) + ' problème(s) à corriger'}"
+          f" ({res['warnings']} avertissement(s), {res['elapsed']} s)")
+    return EXIT_OK if res["ok"] else EXIT_FAILED
 
 
 def cmd_abort_uploads(args) -> int:
@@ -413,7 +437,10 @@ def cmd_serve(args) -> int:
     host = args.host or cfg.host
     port = args.port or cfg.port
     _setup_logging(None, args.verbose)
+    from .web.jobs import NoFileEvents
+
     logging.getLogger().handlers[0].setLevel(logging.INFO)
+    logging.getLogger().handlers[0].addFilter(NoFileEvents())
     app = create_app(args.state_dir, cfg)
     if not app.state.db.users():
         print("aucun utilisateur : créer un administrateur avec « nfs2s3 user add <nom> --role admin »", file=sys.stderr)
@@ -466,6 +493,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("-n", "--dry-run", action="store_true", help="scanner seulement, ne rien envoyer")
     r.add_argument("--retry-failed", action="store_true", help="remettre les échecs à zéro avant de lancer")
     r.add_argument("--reset", action="store_true", help="oublier l'état de la tâche et repartir de zéro")
+    r.add_argument("--keep-journal", action="store_true",
+                   help="source/destination modifiée mais même stockage (autre adresse) : garder le suivi")
     r.add_argument("--no-progress", action="store_true", help="pas de barre de progression (une ligne / 30 s)")
     r.set_defaults(func=cmd_run)
 

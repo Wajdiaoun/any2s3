@@ -35,7 +35,43 @@ class JobLocked(RuntimeError):
 
 
 class TargetMismatch(RuntimeError):
-    pass
+    """La source ou la destination a changé depuis le dernier lancement : décision à prendre."""
+
+    def __init__(self, message: str, info: dict | None = None):
+        super().__init__(message)
+        self.info = info or {}
+
+
+def target_of(profile: Profile) -> dict:
+    d = profile.destination
+    return {"endpoint": d.endpoint, "bucket": d.bucket, "prefix": d.prefix,
+            "source": os.path.abspath(profile.source.path)}
+
+
+def target_change(profile: Profile, journal_path: Path) -> dict | None:
+    """Différence entre la cible du profil et celle enregistrée au journal (None : rien à signaler)."""
+    if not Path(journal_path).exists():
+        return None
+    try:
+        j = J.Journal(journal_path, readonly=True)
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        stored = j.get_meta("target")
+        if stored is None:
+            return None
+        old, new = json.loads(stored), target_of(profile)
+        if old == new:
+            return None
+        counts = j.counts()
+        copied = [counts.get(s, (0, 0)) for s in (J.DONE, J.SKIPPED)]
+        return {"old": old, "new": new, "changed": [k for k in new if old.get(k) != new.get(k)],
+                "copied_files": sum(n for n, _ in copied), "copied_bytes": sum(b for _, b in copied),
+                "open_uploads": len(j.all_uploads())}
+    except Exception:  # noqa: BLE001  (journal ancien ou en cours de création)
+        return None
+    finally:
+        j.close()
 
 
 def default_state_dir() -> Path:
@@ -49,31 +85,138 @@ def default_state_dir() -> Path:
 
 
 class Throughput:
-    """Débit glissant sur 30 s et capacité observée hors bridage (pour l'heure de fin)."""
+    """Mesures de débit : instantané (5 s), fichiers/s (10 s), moyenne, pic, et capacité observée
+    hors bridage (30 s, pour l'heure de fin)."""
 
     def __init__(self, window: float = 30.0):
         self.window = window
-        self.samples: deque[tuple[float, int]] = deque()
+        self.samples: deque[tuple[float, int, int]] = deque()
         self.capacity = 0.0
+        self.peak = 0.0
+        self.t0: float | None = None
+        self.b0 = self.f0 = 0
+        self.last = (0.0, 0, 0)
 
-    def sample(self, total_sent: int, throttled: bool) -> float:
+    def start(self, total_sent: int, files: int) -> None:
+        self.t0, self.b0, self.f0 = time.monotonic(), total_sent, files
+
+    def sample(self, total_sent: int, throttled: bool, files: int = 0) -> float:
         now = time.monotonic()
-        self.samples.append((now, total_sent))
+        self.samples.append((now, total_sent, files))
+        self.last = (now, total_sent, files)
         while self.samples and now - self.samples[0][0] > self.window:
             self.samples.popleft()
-        rate = self.rate
-        if rate > 0 and not throttled:
-            self.capacity = rate if self.capacity == 0 else 0.8 * self.capacity + 0.2 * rate
-        elif rate > self.capacity:
-            self.capacity = rate
-        return rate
+        rate30 = self._rate(self.window)
+        if rate30 > 0 and not throttled:
+            self.capacity = rate30 if self.capacity == 0 else 0.8 * self.capacity + 0.2 * rate30
+        elif rate30 > self.capacity:
+            self.capacity = rate30
+        current = self.rate
+        if current > self.peak:
+            self.peak = current
+        return current
+
+    def _rate(self, seconds: float, index: int = 1) -> float:
+        if len(self.samples) < 2:
+            return 0.0
+        t1 = self.samples[-1][0]
+        first = None
+        for s in self.samples:
+            if t1 - s[0] <= seconds:
+                first = s
+                break
+        if first is None or first is self.samples[-1]:
+            first = self.samples[-2]
+        dt = t1 - first[0]
+        return (self.samples[-1][index] - first[index]) / dt if dt > 0 else 0.0
 
     @property
     def rate(self) -> float:
-        if len(self.samples) < 2:
-            return 0.0
-        (t0, b0), (t1, b1) = self.samples[0], self.samples[-1]
-        return (b1 - b0) / (t1 - t0) if t1 > t0 else 0.0
+        """Débit actuel (octets/s sur les 5 dernières secondes)."""
+        return self._rate(5.0)
+
+    @property
+    def files_rate(self) -> float:
+        """Fichiers terminés par seconde (10 dernières secondes)."""
+        return self._rate(10.0, index=2)
+
+    def averages(self) -> tuple[float, float, float]:
+        """(octets/s moyen, fichiers/s moyen, durée) depuis le début de la copie."""
+        if self.t0 is None:
+            return 0.0, 0.0, 0.0
+        t, b, f = self.last
+        dt = max(t - self.t0, 0.0)
+        if dt < 0.001:
+            return 0.0, 0.0, 0.0
+        return (b - self.b0) / dt, (f - self.f0) / dt, dt
+
+
+class History:
+    """Courbe du débit d'un lancement : un point par seconde au début, puis des points de plus
+    en plus larges (moyennes) pour rester sous max_points, même sur une copie de plusieurs jours."""
+
+    def __init__(self, max_points: int = 600, step: float = 1.0):
+        self.max_points, self.step = max_points, step
+        self.points: list[dict] = []
+        self._bucket: dict | None = None
+        self._lock = threading.Lock()
+
+    def add(self, t: float, dt: float, nbytes: int, nfiles: int, throttled: bool, limit: float | None) -> None:
+        with self._lock:
+            b = self._bucket
+            if b is None:
+                b = self._bucket = {"t": t - dt, "dt": 0.0, "b": 0, "f": 0, "throttled": False, "limit": limit}
+            b["dt"] += dt
+            b["b"] += nbytes
+            b["f"] += nfiles
+            b["throttled"] = b["throttled"] or throttled
+            b["limit"] = limit
+            if b["dt"] >= self.step:
+                self._emit()
+
+    def _emit(self) -> None:
+        b = self._bucket
+        self._bucket = None
+        if not b or b["dt"] <= 0:
+            return
+        self.points.append({"t": round(b["t"], 1), "dt": round(b["dt"], 2), "bps": b["b"] / b["dt"],
+                            "fps": b["f"] / b["dt"], "throttled": b["throttled"], "limit": b["limit"]})
+        if len(self.points) > self.max_points:
+            merged = []
+            for i in range(0, len(self.points) - 1, 2):
+                a, c = self.points[i], self.points[i + 1]
+                dt = a["dt"] + c["dt"]
+                merged.append({"t": a["t"], "dt": dt, "bps": (a["bps"] * a["dt"] + c["bps"] * c["dt"]) / dt,
+                               "fps": (a["fps"] * a["dt"] + c["fps"] * c["dt"]) / dt,
+                               "throttled": a["throttled"] or c["throttled"], "limit": c["limit"]})
+            if len(self.points) % 2:
+                merged.append(self.points[-1])
+            self.points = merged
+            self.step *= 2
+
+    def flush(self) -> None:
+        with self._lock:
+            self._emit()
+
+    def snapshot(self) -> list[dict]:
+        with self._lock:
+            pts = list(self.points)
+            b = self._bucket
+            if b and b["dt"] > 0:
+                pts.append({"t": round(b["t"], 1), "dt": round(b["dt"], 2), "bps": b["b"] / b["dt"],
+                            "fps": b["f"] / b["dt"], "throttled": b["throttled"], "limit": b["limit"]})
+        return pts
+
+
+PHASE_LABELS = {
+    "init": "démarrage",
+    "connect": "connexion au S3",
+    "scan": "scan de la source",
+    "prepare": "préparation (reprise des envois interrompus)",
+    "copy": "copie",
+    "finishing": "fin des envois en cours",
+    "done": "terminé",
+}
 
 
 @dataclass
@@ -89,6 +232,16 @@ class RunResult:
     files_failed: int = 0
     seconds: float = 0.0
     report: str | None = None
+    run_id: str = ""
+    started_at: str = ""
+    finished_at: str = ""
+    scan_seconds: float = 0.0
+    copy_seconds: float = 0.0
+    avg_bps: float = 0.0
+    avg_files_per_sec: float = 0.0
+    peak_bps: float = 0.0
+    phases: list = field(default_factory=list)
+    history: list = field(default_factory=list)
 
 
 class Job:
@@ -109,15 +262,18 @@ class Job:
         self.total_bytes = 0
         self.total_files = 0
         self.phase = "init"
+        self.phases: list[tuple[float, str]] = [(time.time(), "init")]
+        self.run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.tag = f"{profile.name}:"            # préfixe des fils : le journal d'activité les reconnaît
         self.scan_stats: ScanStats | None = None
+        self.scan_live: ScanStats | None = None
         self.journal: J.Journal | None = None
         self._lock_fd: int | None = None
         self.stop_monitor = False
         self.fatal: str | None = None
         self.user_paused = False
         self.started_at: float | None = None
-        self.history: deque[tuple[float, float, bool]] = deque(maxlen=720)  # (horodatage, octets/s, bridé)
-        self.history_interval = 60.0
+        self.history = History()
         self.result: RunResult | None = None
 
     # ------------------------------------------------------------------ outils
@@ -152,19 +308,35 @@ class Job:
             self._lock_fd = None
 
     def _target_id(self) -> str:
-        d = self.profile.destination
-        return json.dumps({"endpoint": d.endpoint, "bucket": d.bucket, "prefix": d.prefix,
-                           "source": os.path.abspath(self.profile.source.path)}, sort_keys=True)
+        return json.dumps(target_of(self.profile), sort_keys=True)
 
-    def _check_target(self, jrnl: J.Journal) -> None:
+    def _check_target(self, jrnl: J.Journal, keep: bool = False) -> None:
         stored = jrnl.get_meta("target")
         current = self._target_id()
         if stored is None:
             jrnl.set_meta("target", current)
-        elif stored != current:
-            raise TargetMismatch(
-                "la source ou la destination du profil a changé depuis le dernier lancement de cette tâche ; "
-                "utiliser un autre nom de profil, ou repartir de zéro avec --reset")
+            return
+        if json.loads(stored) == json.loads(current):
+            return
+        counts = jrnl.counts()
+        copied = sum(counts.get(s, (0, 0))[0] for s in (J.DONE, J.SKIPPED))
+        uploads = jrnl.all_uploads()
+        if keep or (copied == 0 and not uploads):
+            # Rien n'a encore été copié (adresse corrigée après un premier essai, par exemple),
+            # ou l'utilisateur confirme que c'est le même stockage : le suivi continue.
+            for fid, _upload_id, _key in uploads:
+                jrnl.drop_upload(fid)
+                jrnl.set_status(fid, J.PENDING)
+            jrnl.set_meta("target", current)
+            log.info("source/destination modifiée (%s) : suivi conservé%s",
+                     ", ".join(k for k, v in json.loads(current).items() if json.loads(stored).get(k) != v),
+                     "" if keep else " (aucun fichier encore copié)")
+            return
+        raise TargetMismatch(
+            "la source ou la destination du profil a changé depuis le dernier lancement, alors que "
+            f"{copied} fichier(s) ont déjà été copiés vers l'ancienne destination : choisir entre repartir de zéro "
+            "(nfs2s3 run --reset) et garder le suivi si c'est le même stockage sous une autre adresse "
+            "(nfs2s3 run --keep-journal)", target_change(self.profile, self.journal_path))
 
     def transfer_config(self) -> TransferConfig:
         cp = self.profile.copy_
@@ -175,6 +347,20 @@ class Job:
             verify=cp.verify, overwrite=cp.overwrite, preserve_metadata=cp.preserve_metadata,
             retries=cp.retries, storage_class=self.profile.destination.storage_class,
             check_etag=cp.check_etag, pool_size=cp.workers * cp.part_concurrency)
+
+    def set_phase(self, phase: str) -> None:
+        if phase != self.phase:
+            self.phase = phase
+            self.phases.append((time.time(), phase))
+            if phase not in ("init", "done"):
+                log.info("étape : %s", PHASE_LABELS.get(phase, phase))
+
+    def phase_timeline(self) -> list[dict]:
+        out = []
+        for i, (t, ph) in enumerate(self.phases):
+            end = self.phases[i + 1][0] if i + 1 < len(self.phases) else None
+            out.append({"phase": ph, "label": PHASE_LABELS.get(ph, ph), "start": t, "end": end})
+        return out
 
     # ------------------------------------------------------------------ pilotage
     def current_rate(self) -> float | None:
@@ -207,62 +393,84 @@ class Job:
 
     # ------------------------------------------------------------------ cycle
     def run(self, *, dry_run: bool = False, reset: bool = False, retry_failed: bool = False,
-            retry_passes: int = 1, on_scan=None) -> RunResult:
+            retry_passes: int = 1, on_scan=None, keep_target: bool = False) -> RunResult:
         t0 = time.time()
         self.started_at = t0
         self._acquire_lock()
+        monitor = threading.Thread(target=self._monitor, name=f"{self.tag}monitor", daemon=True)
         try:
             if reset and self.journal_path.exists():
                 for suffix in ("", "-wal", "-shm"):
                     p = Path(str(self.journal_path) + suffix)
                     if p.exists():
                         p.unlink()
+                log.info("suivi de la tâche réinitialisé : départ de zéro")
             self.journal = jrnl = J.Journal(self.journal_path)
+            self.stop_monitor = False
+            monitor.start()
             try:
-                self._check_target(jrnl)
+                self._check_target(jrnl, keep=keep_target)
                 self.result = self._run(jrnl, dry_run=dry_run, retry_failed=retry_failed,
                                         retry_passes=retry_passes, on_scan=on_scan, t0=t0)
                 return self.result
             finally:
+                self.stop_monitor = True
                 jrnl.close()
         finally:
             self.limiter.stop()
             self._release_lock()
+            if monitor.is_alive():
+                monitor.join(3)
 
     def _run(self, jrnl: J.Journal, *, dry_run: bool, retry_failed: bool, retry_passes: int, on_scan,
              t0: float) -> RunResult:
         src = self.profile.source
         result = RunResult(status="completed")
+        log.info("lancement %s : %s → %s/%s%s", self.run_id, src.path, self.profile.destination.bucket,
+                 self.profile.destination.prefix, " (simulation)" if dry_run else "")
         if retry_failed:
-            jrnl.reset_failed()
+            n = jrnl.reset_failed()
+            log.info("%d fichier(s) en échec remis dans la file", n)
         if not dry_run:
+            self.set_phase("connect")
             self.client()  # identifiants et proxy validés avant un long scan
 
         # 1. scan
-        self.phase = "scan"
-        log.info("scan de %s", src.path)
+        self.set_phase("scan")
+
+        def scan_progress(st: ScanStats) -> None:
+            self.scan_live = st
+            if on_scan:
+                on_scan(st)
+
         try:
             sstats, stale = scan(src.path, jrnl, prefix=self.profile.destination.prefix, exclude=src.exclude,
                                  follow_symlinks=src.follow_symlinks, min_age=src.min_age_seconds,
-                                 stop=self.stop, progress=on_scan)
+                                 stop=self.stop, progress=scan_progress, thread_prefix=self.tag)
         except InterruptedError:
             result.status = "interrupted"
             return self._finish(jrnl, result, t0)
-        self.scan_stats = sstats
+        self.scan_stats = self.scan_live = sstats
         result.scan = asdict(sstats)
+        result.scan_seconds = sstats.seconds
         log.info("scan terminé : %d fichiers, %d octets, %d exclus, %d reportés, %d erreurs, %.1fs",
                  sstats.files, sstats.bytes, sstats.excluded, sstats.deferred, len(sstats.errors), sstats.seconds)
+        for err in sstats.errors[:50]:
+            log.warning("scan : %s", err)
         counts = jrnl.counts()
         self.total_files = sum(counts.get(s, (0, 0))[0] for s in (J.PENDING, J.IN_PROGRESS, J.FAILED))
         self.total_bytes = sum(counts.get(s, (0, 0))[1] for s in (J.PENDING, J.IN_PROGRESS, J.FAILED))
+        already = sum(counts.get(s, (0, 0))[0] for s in (J.DONE, J.SKIPPED))
+        log.info("à copier : %d fichier(s), %d octets%s", self.total_files, self.total_bytes,
+                 f" ({already} déjà copiés lors des lancements précédents)" if already else "")
         if dry_run:
-            self.phase = "done"
             result.counts = {k: list(v) for k, v in jrnl.counts().items()}
-            result.seconds = time.time() - t0
-            return result
+            return self._finish(jrnl, result, t0, write=False)
 
         client = self.client()
         bucket = self.profile.destination.bucket
+        if stale:
+            self.set_phase("prepare")
         for fid in stale:
             up = jrnl.get_upload(fid)
             if up:
@@ -274,14 +482,14 @@ class Job:
                 jrnl.drop_upload(fid)
 
         # 2. copie
-        self.phase = "copy"
+        self.set_phase("copy")
         cp = self.profile.copy_
         budget = MemoryBudget(parse_size(cp.memory_budget))
-        uploader = Uploader(client, bucket, jrnl, self.transfer_config(), self.limiter, budget, self.stats, self.stop)
+        uploader = Uploader(client, bucket, jrnl, self.transfer_config(), self.limiter, budget, self.stats, self.stop,
+                            tag=self.tag)
         self.limiter.set_rate(self.current_rate())
-        self.stop_monitor = False
-        monitor = threading.Thread(target=self._monitor, name="monitor", daemon=True)
-        monitor.start()
+        self.throughput.start(self.stats.bytes_sent, self.stats.files_finished)
+        copy_t0 = time.time()
         root = os.fsencode(os.path.abspath(src.path))
         try:
             passes = [(J.IN_PROGRESS, J.PENDING, J.FAILED)] + [(J.FAILED,)] * retry_passes
@@ -296,9 +504,10 @@ class Job:
                     self.stats.files_failed = 0
                 self._copy_pass(jrnl, uploader, root, statuses)
         finally:
-            self.phase = "finishing"
+            self.set_phase("finishing")
             uploader.close()
-            self.stop_monitor = True
+            self._sample()
+        result.copy_seconds = time.time() - copy_t0
         if self.fatal:
             result.status, result.error = "failed", self.fatal
         elif self.stop.is_set():
@@ -327,7 +536,7 @@ class Job:
                     log.exception("erreur inattendue sur %s", display_path(row.relpath))
                     errors.append(exc)
 
-        threads = [threading.Thread(target=worker, name=f"worker-{i}", daemon=True) for i in range(workers)]
+        threads = [threading.Thread(target=worker, name=f"{self.tag}worker-{i}", daemon=True) for i in range(workers)]
         for t in threads:
             t.start()
         try:
@@ -346,12 +555,25 @@ class Job:
             for t in threads:
                 t.join()
 
+    def _sample(self) -> None:
+        """Mesure du débit et point de courbe (appelé chaque seconde par le moniteur)."""
+        now = time.monotonic()
+        sent, files = self.stats.bytes_sent, self.stats.files_finished
+        throttled = self.limiter.rate is not None and self.phase == "copy"
+        self.throughput.sample(sent, throttled=throttled, files=files)
+        last = getattr(self, "_last_sample", None)
+        if last is not None:
+            dt = now - last[0]
+            if dt > 0:
+                self.history.add(time.time(), dt, sent - last[1], files - last[2], throttled,
+                                 self.limiter.rate if self.phase == "copy" else None)
+        self._last_sample = (now, sent, files)
+
     def _monitor(self) -> None:
         last_sched = time.monotonic()
-        last_hist, last_bytes = time.monotonic(), self.stats.bytes_sent
-        while not self.stop_monitor and not self.stop.is_set():
+        while not self.stop_monitor:
             now = time.monotonic()
-            if now - last_sched >= 15:
+            if self.phase == "copy" and now - last_sched >= 15:
                 rate = self.current_rate()
                 if rate != self.limiter.rate:
                     from ..units import human_rate
@@ -359,12 +581,11 @@ class Job:
                     log.info("planning : débit %s", human_rate(rate))
                     self.limiter.set_rate(rate)
                 last_sched = now
-            self.throughput.sample(self.stats.bytes_sent, throttled=self.limiter.rate is not None)
-            if now - last_hist >= self.history_interval:
-                sent = self.stats.bytes_sent
-                self.history.append((time.time(), (sent - last_bytes) / (now - last_hist), self.limiter.rate is not None))
-                last_hist, last_bytes = now, sent
-            time.sleep(1)
+            self._sample()
+            for _ in range(10):
+                if self.stop_monitor:
+                    break
+                time.sleep(0.1)
 
     def _check_breaker(self) -> None:
         threshold = max(10, self.profile.copy_.workers * 3)
@@ -374,8 +595,10 @@ class Job:
             log.error(self.fatal)
             self.stop.set()
 
-    def _finish(self, jrnl: J.Journal, result: RunResult, t0: float) -> RunResult:
-        self.phase = "done"
+    def _finish(self, jrnl: J.Journal, result: RunResult, t0: float, write: bool = True) -> RunResult:
+        self._sample()
+        self.history.flush()
+        self.set_phase("done")
         counts = jrnl.counts()
         result.counts = {k: list(v) for k, v in counts.items()}
         result.bytes_sent = self.stats.bytes_sent
@@ -384,20 +607,36 @@ class Job:
         result.files_skipped = self.stats.files_skipped
         result.files_failed = counts.get(J.FAILED, (0, 0))[0]
         result.seconds = time.time() - t0
+        result.run_id = self.run_id
+        result.started_at = datetime.fromtimestamp(t0).isoformat(timespec="seconds")
+        result.finished_at = datetime.now().isoformat(timespec="seconds")
+        if result.copy_seconds > 0:
+            result.avg_bps = result.bytes_sent / result.copy_seconds
+            result.avg_files_per_sec = (result.files_done + result.files_skipped) / result.copy_seconds
+        result.peak_bps = max(self.throughput.peak, result.avg_bps)
+        result.phases = self.phase_timeline()
+        result.history = self.history.snapshot()
         if result.status == "completed" and result.files_failed:
             result.status = "failed"
-        result.report = str(self.write_report(jrnl, result))
+        from ..units import human_rate, human_size
+
+        log.info("fin : %s en %.1f s · %d copiés, %d identiques, %d en échec · %s envoyés (moyenne %s)",
+                 {"completed": "terminé", "failed": "terminé avec des échecs",
+                  "interrupted": "interrompu"}.get(result.status, result.status), result.seconds,
+                 result.files_done, result.files_skipped, result.files_failed, human_size(result.bytes_sent),
+                 human_rate(result.avg_bps) if result.avg_bps else "—")
+        if write:
+            result.report = str(self.write_report(jrnl, result))
         self.result = result
         return result
 
     def write_report(self, jrnl: J.Journal, result: RunResult) -> Path:
         rdir = self.dir / "reports"
         rdir.mkdir(exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+        stamp = self.run_id
         summary = rdir / f"{stamp}-summary.json"
         data = asdict(result)
         data["profile"] = self.profile.name
-        data["finished_at"] = datetime.now().isoformat(timespec="seconds")
         summary.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
         with open(rdir / f"{stamp}-files.csv", "w", newline="", encoding="utf-8") as fh:
             w = csv.writer(fh)
@@ -405,4 +644,16 @@ class Job:
             for row in jrnl.iter_files((J.FAILED, J.EXCLUDED, J.DEFERRED, J.VANISHED, J.IN_PROGRESS)):
                 w.writerow([row.status, display_path(row.relpath), row.key or "", row.size, row.sha256 or "",
                             row.error or ""])
+        self._prune(rdir)
         return summary
+
+    def _prune(self, rdir: Path) -> None:
+        """Garde les rapports et journaux d'activité des derniers lancements seulement (logs.keep_runs)."""
+        keep = self.profile.logs.keep_runs
+        runs = sorted({p.name.split("-summary.json")[0] for p in rdir.glob("*-summary.json")})
+        for old in runs[:-keep] if len(runs) > keep else []:
+            for f in list(rdir.glob(f"{old}-*")) + list((self.dir / "logs").glob(f"{old}.log*")):
+                try:
+                    f.unlink()
+                except OSError:
+                    pass

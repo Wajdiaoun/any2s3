@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 import os
+import threading
+import time
+import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -11,13 +14,13 @@ from typing import Literal, Optional
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
+from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import __version__
 from ..core.engine import JobLocked, TargetMismatch
-from ..core.probe import probe
+from ..core.probe import Probe
 from ..core.s3client import make_client
 from ..profiles.model import Profile
 from ..scheduler import Schedule
@@ -61,6 +64,7 @@ class UserUpdate(BaseModel):
 class StartIn(BaseModel):
     retry_failed: bool = False
     dry_run: bool = False
+    on_target_change: Literal["ask", "reset", "keep"] = "ask"
 
 
 class SimulateIn(BaseModel):
@@ -255,14 +259,35 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         return PlainTextResponse(get_profile(name).to_yaml(), media_type="application/x-yaml",
                                  headers={"Content-Disposition": f'attachment; filename="{name}.yaml"'})
 
+    tests: dict[str, Probe] = {}
+    tests_lock = threading.Lock()
+
     @app.post("/api/profiles/{name}/test")
-    def test_profile(name: str, user: User = Depends(operator)):
+    def test_profile(name: str, wait: bool = False, user: User = Depends(operator)):
+        """Lance le test de connexion en arrière-plan ; suivre l'avancement avec GET /api/tests/{id}.
+
+        Chaque étape a un délai court : le test se termine toujours, même si le S3 ne répond pas.
+        """
         p = get_profile(name)
-        try:
-            client = client_factory(p) if client_factory else make_client(p, secrets_store)
-        except Exception as exc:  # noqa: BLE001
-            return {"checks": [{"name": "configuration du client S3", "ok": False, "detail": str(exc)}]}
-        return {"checks": [c.__dict__ for c in probe(p, client)]}
+        probe = Probe(p, secrets_store, client_factory=client_factory)
+        tid = uuid.uuid4().hex
+        with tests_lock:
+            for k in [k for k, v in tests.items() if v.finished and time.time() - v.finished > 3600]:
+                del tests[k]
+            tests[tid] = probe
+        db.audit(user.username, "profile_test", name)
+        if wait:
+            probe.run()
+        else:
+            threading.Thread(target=probe.run, name=f"{name}:test", daemon=True).start()
+        return {"id": tid, "profile": name, **probe.snapshot()}
+
+    @app.get("/api/tests/{tid}")
+    def test_state(tid: str, user: User = Depends(operator)):
+        probe = tests.get(tid)
+        if probe is None:
+            raise HTTPException(404, "test inconnu ou expiré")
+        return {"id": tid, "profile": probe.profile.name, **probe.snapshot()}
 
     @app.post("/api/schedule/simulate")
     def simulate(body: SimulateIn, user: User = Depends(viewer)):
@@ -284,10 +309,23 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_start(name: str, body: StartIn = StartIn(), user: User = Depends(operator)):
         p = get_profile(name)
         try:
-            jobs.start(p, retry_failed=body.retry_failed, dry_run=body.dry_run)
+            jobs.start(p, retry_failed=body.retry_failed, dry_run=body.dry_run, on_target_change=body.on_target_change)
         except JobLocked as exc:
             raise HTTPException(409, str(exc))
-        db.audit(user.username, "job_start", name, {"retry_failed": body.retry_failed, "dry_run": body.dry_run})
+        except TargetMismatch as exc:
+            raise HTTPException(409, {"code": "target_changed", "message": str(exc), **exc.info})
+        db.audit(user.username, "job_start", name, {"retry_failed": body.retry_failed, "dry_run": body.dry_run,
+                                                    "on_target_change": body.on_target_change})
+        return jobs.state(name)
+
+    @app.post("/api/jobs/{name}/reset")
+    def job_reset(name: str, user: User = Depends(operator)):
+        get_profile(name)
+        try:
+            jobs.reset(name)
+        except JobLocked as exc:
+            raise HTTPException(409, str(exc))
+        db.audit(user.username, "job_reset", name)
         return jobs.state(name)
 
     def _control(name: str, action: str, user: User):
@@ -310,12 +348,60 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_stop(name: str, user: User = Depends(operator)):
         return _control(name, "stop", user)
 
-    @app.get("/api/jobs/{name}/files")
-    def job_files(name: str, status: str = "failed", limit: int = 100, offset: int = 0,
-                  user: User = Depends(viewer)):
-        if status not in ("failed", "excluded", "deferred", "vanished", "in_progress", "pending", "done", "skipped"):
+    FILE_STATUSES = ("failed", "excluded", "deferred", "vanished", "in_progress", "pending", "done", "skipped")
+
+    def _statuses(status: str) -> tuple[str, ...] | None:
+        if status in ("", "all"):
+            return None
+        out = tuple(x for x in status.split(",") if x)
+        if any(x not in FILE_STATUSES for x in out):
             raise HTTPException(422, "statut inconnu")
-        return jobs.files(name, status, min(limit, 1000), max(offset, 0))
+        return out
+
+    @app.get("/api/jobs/{name}/files")
+    def job_files(name: str, status: str = "failed", limit: int = 100, offset: int = 0, q: str = "",
+                  order: Literal["recent", "path", "size", "id"] = "recent", user: User = Depends(viewer)):
+        """Fichiers de la tâche avec heures de copie : statut(s) séparés par des virgules, recherche, tri."""
+        return jobs.files(name, _statuses(status), min(limit, 1000), max(offset, 0), search=q[:200], order=order)
+
+    @app.get("/api/jobs/{name}/files.csv")
+    def job_files_csv(name: str, status: str = "", q: str = "", user: User = Depends(viewer)):
+        get_profile(name)
+        stamp = datetime.now().strftime("%Y%m%d-%H%M")
+        return StreamingResponse(jobs.files_csv(name, _statuses(status), q[:200]), media_type="text/csv; charset=utf-8",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}-fichiers-{stamp}.csv"'})
+
+    @app.get("/api/jobs/{name}/runs")
+    def job_runs(name: str, user: User = Depends(viewer)):
+        return jobs.runs(name)
+
+    @app.get("/api/jobs/{name}/runs/{run_id}")
+    def job_run(name: str, run_id: str, user: User = Depends(viewer)):
+        r = jobs.run_detail(name, run_id)
+        if r is None:
+            raise HTTPException(404, "lancement inconnu")
+        return r
+
+    @app.get("/api/jobs/{name}/log")
+    def job_log(name: str, run: str = "", level: Literal["", "debug", "info", "warning", "error"] = "",
+                q: str = "", limit: int = 500, user: User = Depends(viewer)):
+        """Journal d'activité d'un lancement (le plus récent par défaut), filtrable."""
+        return jobs.log_lines(name, run or None, level=level, search=q[:200], limit=max(1, min(limit, 5000)))
+
+    @app.get("/api/jobs/{name}/log/download")
+    def job_log_download(name: str, run: str, user: User = Depends(viewer)):
+        files = jobs.log_path_list(name, run)
+        if not files:
+            raise HTTPException(404, "journal introuvable")
+
+        def stream():
+            for f in files:
+                with open(f, "rb") as fh:
+                    while chunk := fh.read(1024 * 1024):
+                        yield chunk
+
+        return StreamingResponse(stream(), media_type="text/plain; charset=utf-8",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}-{run}.log"'})
 
     @app.post("/api/jobs/{name}/files/{file_id}/retry")
     def job_retry_file(name: str, file_id: int, user: User = Depends(operator)):

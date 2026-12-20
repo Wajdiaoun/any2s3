@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 from nfs2s3.web.app import create_app
 from nfs2s3.web.store import ServerConfig, ServerDB
 
-from ..conftest import write_file
+from ..conftest import free_port, write_file
 
 MiB = 1 << 20
 H = {"X-Requested-With": "nfs2s3"}
@@ -121,9 +121,32 @@ def test_profiles_crud_import_export(server, s3_endpoint, bucket):
     assert c.get("/api/profiles/copie").status_code == 404
     assert c.get("/api/profiles/..%2Fetc").status_code in (404, 422)
 
+    # test de connexion en arrière-plan, suivi étape par étape
     r = c.post("/api/profiles/projets/test", headers=H)
-    checks = {x["name"]: x["ok"] for x in r.json()["checks"]}
-    assert checks["source lisible"] and checks["connexion S3 et liste du bucket"]
+    assert r.status_code == 200
+    tid = r.json()["id"]
+    assert [s["id"] for s in r.json()["steps"]][:3] == ["source", "endpoint", "proxy"]
+    t0 = time.time()
+    while not (res := c.get(f"/api/tests/{tid}").json())["done"]:
+        assert time.time() - t0 < 30
+        time.sleep(0.1)
+    steps = {s["id"]: s for s in res["steps"]}
+    assert res["ok"], res
+    assert steps["tcp"]["status"] == "ok" and steps["bucket"]["status"] == "ok"
+    assert "ETag = MD5" in steps["write"]["detail"]
+    assert c.get("/api/tests/inconnu").status_code == 404
+
+    # port fermé : échec immédiat et conseil, sans attendre les délais S3
+    closed = f"http://127.0.0.1:{free_port()}"
+    c.put("/api/profiles/ferme", json=profile_body(tmp / "racine", closed, bucket), headers=H)
+    t0 = time.time()
+    res = c.post("/api/profiles/ferme/test?wait=true", headers=H).json()
+    assert time.time() - t0 < 10
+    steps = {s["id"]: s for s in res["steps"]}
+    assert not res["ok"] and steps["tcp"]["status"] == "fail"
+    assert "fermé" in steps["tcp"]["detail"] and "nfs2s3 lui-même" in steps["tcp"]["hint"]
+    assert steps["bucket"]["status"] == "skip"
+    c.delete("/api/profiles/ferme", headers=H)
 
 
 def test_secrets_are_write_only(server):

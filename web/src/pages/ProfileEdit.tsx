@@ -1,7 +1,8 @@
-import { KeyboardEvent, ReactNode, useEffect, useState } from "react";
+import { KeyboardEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { api, ApiError, Check, ProfileData } from "../api";
-import { ConfirmButton, Icon, PathPicker, useToast } from "../components/ui";
+import { api, ApiError, ProbeState, ProfileData } from "../api";
+import { ConfirmButton, Icon, PathPicker, StepIcon, useToast } from "../components/ui";
+import { dur, LOG_LEVELS } from "../format";
 
 const EMPTY: ProfileData = {
   name: "",
@@ -10,7 +11,10 @@ const EMPTY: ProfileData = {
   network: { proxy: "", proxy_credentials: "", no_proxy: [] },
   copy: { workers: 8, part_concurrency: 4, part_size: "64MiB", verify: "sha256", overwrite: "if-different", rate: "", memory_budget: "1GiB" },
   schedule: { timezone: "Europe/Paris", windows: [] },
+  logs: { level: "normal" },
 };
+
+const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
 
 type Path = string; // ex. "copy.workers"
 
@@ -70,9 +74,13 @@ export default function ProfileEdit() {
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [secrets, setSecrets] = useState<string[]>([]);
   const [picker, setPicker] = useState(false);
-  const [checks, setChecks] = useState<Check[] | null>(null);
+  const [probe, setProbe] = useState<ProbeState | null>(null);
   const [testing, setTesting] = useState(false);
   const [saving, setSaving] = useState(false);
+  const saved = useRef<string>("");
+  const alive = useRef(true);
+  const testCard = useRef<HTMLElement>(null);
+  useEffect(() => () => { alive.current = false; }, []);
 
   useEffect(() => {
     api.get<{ name: string }[]>("/api/secrets").then((l) => setSecrets(l.map((s) => s.name))).catch(() => undefined);
@@ -80,8 +88,10 @@ export default function ProfileEdit() {
       api.get<ProfileData>(`/api/profiles/${encodeURIComponent(name!)}`)
         .then((d) => {
           // profil existant : aucune valeur par défaut injectée (un champ absent reste absent)
-          setP({ ...d, source: { follow_symlinks: false, ...d.source, exclude: d.source.exclude || [] }, destination: { ...d.destination },
-                 network: { ...d.network, no_proxy: d.network?.no_proxy || [] }, copy: { ...d.copy }, schedule: d.schedule });
+          const loadedP = { ...d, source: { follow_symlinks: false, ...d.source, exclude: d.source.exclude || [] }, destination: { ...d.destination },
+                 network: { ...d.network, no_proxy: d.network?.no_proxy || [] }, copy: { ...d.copy }, schedule: d.schedule, logs: { ...d.logs } };
+          setP(loadedP);
+          saved.current = JSON.stringify(clean(loadedP));
           setLoaded(true);
         })
         .catch((e) => toast(e.message, true));
@@ -105,6 +115,7 @@ export default function ProfileEdit() {
     try {
       await api.put(`/api/profiles/${encodeURIComponent(target)}`, clean({ ...p, name: target }));
       setErrors({});
+      saved.current = JSON.stringify(clean(p));
       toast("Profil enregistré");
       if (isNew) nav(`/profiles/${target}/edit`, { replace: true });
       return true;
@@ -120,17 +131,27 @@ export default function ProfileEdit() {
     }
   };
 
+  const dirty = loaded && JSON.stringify(clean(p)) !== saved.current;
+
   const test = async () => {
-    if (!(await save())) return;
+    // un profil inchangé se teste tel quel (même pendant une copie) ; sinon il est d'abord enregistré
+    if ((isNew || dirty) && !(await save())) return;
+    const target = isNew ? p.name.trim() : name!;
     setTesting(true);
-    setChecks(null);
+    setProbe(null);
+    testCard.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     try {
-      const r = await api.post<{ checks: Check[] }>(`/api/profiles/${encodeURIComponent(isNew ? p.name : name!)}/test`);
-      setChecks(r.checks);
+      let st = await api.post<ProbeState>(`/api/profiles/${encodeURIComponent(target)}/test`);
+      if (alive.current) setProbe(st);
+      while (!st.done && alive.current) {
+        await sleep(400);
+        st = await api.get<ProbeState>(`/api/tests/${st.id}`);
+        if (alive.current) setProbe(st);
+      }
     } catch (e) {
       toast((e as Error).message, true);
     } finally {
-      setTesting(false);
+      if (alive.current) setTesting(false);
     }
   };
 
@@ -159,7 +180,7 @@ export default function ProfileEdit() {
         <div className="btn-row">
           {!isNew && <a className="btn" href={`/api/profiles/${name}/export`}>Exporter YAML</a>}
           {!isNew && <Link className="btn" to={`/profiles/${name}/planning`}><Icon name="cal" />Planning</Link>}
-          <button className="btn primary" onClick={save} disabled={saving}>Enregistrer</button>
+          <button className={dirty ? "btn primary" : "btn"} onClick={save} disabled={saving}>{dirty ? "Enregistrer" : "Enregistré"}</button>
         </div>
       </header>
 
@@ -240,19 +261,81 @@ export default function ProfileEdit() {
             </div>
             {err("copy")}
           </section>
+
+          <section className="card" aria-labelledby="h-log">
+            <h2 id="h-log">5. Dates, suivi et journal</h2>
+            <label className="check" style={{ alignItems: "flex-start" }}>
+              <input type="checkbox" checked={v("copy.preserve_metadata") !== "false"} onChange={(e) => setP(setIn(p, "copy.preserve_metadata", e.target.checked))} style={{ marginTop: 3 }} />
+              <span>Conserver les dates d'origine, le propriétaire et les droits
+                <span className="hint" style={{ display: "block", fontWeight: 400 }}>
+                  S3 date chaque objet du jour de son envoi (Last-Modified, non modifiable). La date de modification d'origine est toujours gardée
+                  dans les métadonnées de l'objet (x-amz-meta-mtime, format compatible rclone). Cochée, cette option garde aussi la date de création
+                  (si le système de fichiers la fournit), le dernier accès, le propriétaire et les droits.
+                </span>
+              </span>
+            </label>
+            <div className="grid-2">
+              <div className="field"><label htmlFor="lv">Niveau du journal d'activité</label>
+                <select id="lv" value={v("logs.level") || "normal"} onChange={set("logs.level")}>
+                  {Object.entries(LOG_LEVELS).map(([k, l]) => <option key={k} value={k}>{l.label}</option>)}
+                </select>
+                <div className="hint">{LOG_LEVELS[v("logs.level") || "normal"]?.hint}. Consultable ensuite dans la tâche, onglet Journal.</div>
+              </div>
+              <div className="field"><label htmlFor="kr">Lancements gardés dans l'historique</label>
+                <input id="kr" type="number" min={1} max={1000} value={v("logs.keep_runs") || "30"} onChange={setNum("logs.keep_runs")} />
+                <div className="hint">Journaux et rapports des lancements plus anciens supprimés. L'heure de copie de chaque fichier reste toujours consultable.</div>
+                {err("logs.keep_runs")}
+              </div>
+            </div>
+          </section>
           {!isNew && <div><ConfirmButton label="Supprimer ce profil" confirm={`Supprimer le profil ${name} ? Les objets déjà copiés sur S3 ne sont pas touchés.`} onConfirm={remove} /></div>}
         </div>
 
         <aside className="col-1">
-          <section className="card" aria-labelledby="h-test">
-            <div className="card-head"><h2 id="h-test">Test de connexion</h2><button className="btn small" onClick={test} disabled={testing}>{testing ? "Test…" : checks ? "Relancer" : "Tester"}</button></div>
-            {!checks && !testing && <p className="muted" style={{ margin: 0, fontSize: 13 }}>Enregistre le profil, puis vérifie la source, l'accès S3 à travers le proxy, l'écriture et le contrôle d'intégrité.</p>}
-            {checks && (
-              <ul className="checks">
-                {checks.map((c) => (
-                  <li key={c.name}><Icon name={c.ok ? "check" : "x"} color={c.ok ? "#1E7F4F" : "#B42318"} label={c.ok ? "Réussi" : "Échec"} /><span>{c.name}{c.detail && <span className="muted"> · {c.detail}</span>}</span></li>
-                ))}
-              </ul>
+          <section className="card" aria-labelledby="h-test" ref={testCard}>
+            <div className="card-head">
+              <h2 id="h-test">Test de connexion</h2>
+              <button className="btn small" onClick={test} disabled={testing}>
+                {testing ? <><span className="spinner" aria-hidden="true" />Test en cours…</> : probe ? "Relancer le test" : "Tester"}
+              </button>
+            </div>
+            {!probe && !testing && (
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+                Vérifie pas à pas la source, l'adresse du S3 (DNS, port, TLS), le proxy, les identifiants, les droits sur le bucket et
+                le contrôle d'intégrité. Chaque étape échoue en quelques secondes au plus, avec un conseil pour corriger.
+                {dirty && " Le profil sera d'abord enregistré."}
+              </p>
+            )}
+            {probe && (
+              <>
+                {!probe.done && (
+                  <div className="summary-line run" role="status">
+                    <span className="spinner" aria-hidden="true" />
+                    {probe.steps.find((x) => x.id === probe.current)?.label || "Test en cours"}… ({dur(probe.elapsed)})
+                  </div>
+                )}
+                {probe.done && (
+                  <div className={probe.ok ? "summary-line ok" : "summary-line bad"} role="status">
+                    <Icon name={probe.ok ? "check" : "x"} />
+                    {probe.ok
+                      ? `Tout est prêt : la copie peut être lancée${probe.warnings ? ` (${probe.warnings} point${probe.warnings > 1 ? "s" : ""} à vérifier)` : ""}`
+                      : `${probe.failures} problème${probe.failures > 1 ? "s" : ""} à corriger`}
+                    <span style={{ marginLeft: "auto", fontWeight: 400 }}>{dur(probe.elapsed)}</span>
+                  </div>
+                )}
+                <ul className="probe">
+                  {probe.steps.map((x) => (
+                    <li key={x.id} className={x.status}>
+                      <StepIcon status={x.status} />
+                      <div style={{ minWidth: 0, flex: 1 }}>
+                        <div className="what">{x.label}{x.ms !== null && x.ms >= 0 && x.status !== "skip" && <span className="ms">{x.ms < 1000 ? `${x.ms} ms` : dur(x.ms / 1000)}</span>}</div>
+                        {x.detail && <div className="detail">{x.detail}</div>}
+                        {x.hint && <div className="advice"><strong>Conseil : </strong>{x.hint}</div>}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
             )}
           </section>
         </aside>

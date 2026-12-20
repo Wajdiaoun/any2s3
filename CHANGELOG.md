@@ -2,6 +2,26 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.5.0] - 2026-12-21
+
+### Ajouté
+- **Test de connexion pas à pas**, affiché en direct : source (montage NFS bloqué détecté en 5 s, type de montage), adresse, DNS, port TCP, TLS et certificat (expiration, CA interne, nom), réponse du service S3 et décalage d'horloge, proxy (tunnel, authentification 407), identifiants (clé masquée), lecture du bucket, écriture avec contrôle ETag et métadonnées, envoi multipart. Chaque étape répond en quelques secondes au plus et donne un conseil précis en cas d'échec ; les étapes suivantes sont marquées « non testé ». Même déroulé en ligne de commande (`nfs2s3 test`).
+- **Suivi détaillé de chaque tâche** : étapes (connexion, scan, copie) avec leur durée ; pendant le scan, fichiers et volume trouvés et répertoire en cours ; débit actuel (5 s), moyen et maximal, fichiers par seconde ; pour chaque fichier en cours, ce qui se passe (comparaison avec S3, empreinte SHA-256 en %, envoi part par part, assemblage, vérification) ; témoin « activité il y a 2 s ». La progression compte aussi les octets en cours d'envoi.
+- **Graphiques** : courbe du débit seconde par seconde (résolution adaptée pour les copies de plusieurs jours), bridage et plafond du planning, repères d'étapes, valeur au survol ; petite courbe par tâche sur le tableau de bord. La courbe de chaque lancement reste consultable après.
+- **Journal d'activité** par lancement, au niveau choisi dans le profil (erreurs, normal, détaillé avec une ligne horodatée par fichier, débogage) : onglet dédié avec filtres, recherche, suivi en direct et téléchargement. Les journaux de deux tâches simultanées ne se mélangent plus.
+- **Onglet Fichiers** : date d'origine, heure de copie, durée et débit de chaque fichier ; filtres, recherche, tri, export CSV complet.
+- **Historique des lancements** avec durée, volumes, débit moyen et courbe de chacun.
+- **Dates d'origine** : en plus de `mtime` (format rclone), date de création (`btime`, si le système de fichiers la fournit), `atime` et `ctime` dans les métadonnées S3 (option « Conserver les dates d'origine… »).
+- Bouton « Réinitialiser le suivi » (repartir de zéro) sur la page d'une tâche.
+
+### Corrigé
+- Le bouton « Tester » pouvait rester bloqué plusieurs minutes quand le S3 ne répondait pas (délais et essais de la copie appliqués au test) : délais courts, test en arrière-plan, résultat étape par étape.
+- « La source ou la destination du profil a changé… --reset » : l'option n'existait qu'en ligne de commande. Si rien n'a encore été copié (adresse corrigée après un premier essai), la tâche repart sans question ; sinon l'interface montre l'avant et l'après et propose de repartir de zéro, ou de garder le suivi si seule l'adresse du S3 a changé (`--keep-journal` en ligne de commande).
+- Un profil inchangé peut être testé pendant que sa copie tourne.
+
+### Modifié
+- Les versions ne contiennent plus que le RPM ; l'ISO et l'OVA seront reconstruites une fois la solution validée. Une machine installée avec l'ISO ou l'OVA 0.4.0 se met à jour avec le RPM.
+
 ## [0.4.0] - 2026-12-20
 
 ### Ajouté
