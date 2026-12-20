@@ -21,8 +21,16 @@ jobs:
       - name: Interface web
         working-directory: web
         run: npm ci && npm run build
+      - name: Le tag correspond à la version du code
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          V="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
+          test "v$V" = "${GITHUB_REF_NAME}" || { echo "tag ${GITHUB_REF_NAME} ≠ version $V du pyproject.toml"; exit 1; }
       - name: Paquet RPM
-        run: packaging/rpm/build-rpm.sh "${{ github.run_number }}"
+        run: |
+          # version publiée : release 1 ; construction de test : numéro de build
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then REL=1; else REL="0.${{ github.run_number }}"; fi
+          packaging/rpm/build-rpm.sh "$REL"
       - uses: actions/upload-artifact@v4
         with:
           name: nfs2s3-rpm
@@ -63,9 +71,18 @@ jobs:
     permissions:
       contents: write
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           name: nfs2s3-rpm
+      - name: Notes de version (section du CHANGELOG)
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          awk -v v="$V" '$0 ~ "^## \\[?"v"\\]?" {on=1; next} /^## / && on {exit} on' CHANGELOG.md > notes.md
+          printf '\n---\nInstallation sur RHEL 9 : `sudo dnf install ./nfs2s3-%s-1.el9.x86_64.rpm`\n' "$V" >> notes.md
+          cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
+          name: nfs2s3 ${{ github.ref_name }}
+          body_path: notes.md
           files: nfs2s3-*.rpm

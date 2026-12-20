@@ -41,6 +41,8 @@ NFS2S3_BIG_TEST=6 pytest tests/integration/test_big.py   # 6 GiB file
 
 Each integration test runs against both moto and a disk-backed S3 test server; the suite covers `kill -9` resume, SIGINT, locking, lost uploads, random network cuts, authenticated proxy, rate limiting, scheduled pauses, files modified mid-upload, special files and non-UTF-8 names, on Python 3.9 to 3.13.
 
+Every change is published as a new version on the [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) page with its RPM; see the [CHANGELOG](CHANGELOG.md).
+
 The original rclone-based Bash script is kept in [`legacy/nfs2s3.sh`](legacy/nfs2s3.sh).
 
 ## License

@@ -148,6 +148,12 @@ Interface : `cd web && npm ci && npm run build` (le résultat est livré dans `s
 
 Les tests couvrent notamment : `kill -9` en plein multipart puis reprise sans renvoi, `SIGINT`, double lancement, upload purgé côté S3, coupures réseau aléatoires, proxy HTTP authentifié et `no_proxy`, limite de débit, pause planifiée, fichier modifié pendant l'envoi, liens, FIFO, noms non UTF-8, objets existants, coupe-circuit, et Python 3.9 à 3.13.
 
+## Versions
+
+Chaque évolution donne une nouvelle version, publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son RPM : on choisit sa version et on télécharge le paquet correspondant. Le détail des changements est dans le [CHANGELOG](CHANGELOG.md).
+
+Publier une version (mainteneur) : ajouter la section du CHANGELOG, puis `scripts/release.sh 0.2.1` et `git push origin main v0.2.1`. GitHub Actions construit le RPM, l'installe dans Rocky Linux 9 pour le tester, puis crée la release.
+
 ## Ancien script
 
 Le script Bash d'origine (basé sur rclone) reste disponible dans [`legacy/nfs2s3.sh`](legacy/nfs2s3.sh).
