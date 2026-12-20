@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "nfs2s3"
-version = "0.4.0"
+version = "0.5.0"
 description = "Migration robuste de données fichier (NFS, SMB, local) vers S3 : reprise, planification, vérification d'intégrité"
 readme = "README.md"
 license = { text = "MIT" }
