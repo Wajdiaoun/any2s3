@@ -191,6 +191,13 @@ class Job:
         self.limiter.set_rate(self.schedule.rate_at())
         log.info("reprise demandée")
 
+    def set_schedule(self, model) -> None:
+        """Remplace le planning d'une copie en cours ; appliqué tout de suite."""
+        self.schedule = Schedule(model, parse_rate(self.profile.copy_.rate))
+        if not self.user_paused:
+            self.limiter.set_rate(self.schedule.rate_at())
+        log.info("planning modifié pendant la copie (%d plage(s))", len(model.windows))
+
     def remaining_bytes(self) -> int:
         return max(0, self.total_bytes - self.stats.progress_bytes)
 

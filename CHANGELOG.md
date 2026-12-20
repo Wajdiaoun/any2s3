@@ -10,6 +10,13 @@ Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/
   - chaque VM déployée reçoit son certificat, son mot de passe admin, ses clés SSH et son machine-id ;
   - testée avant publication : démarrage avec un contrôleur pvscsi et une carte vmxnet3, en DHCP puis avec une adresse fixe.
 - open-vm-tools installé (ISO et OVA) : adresse IP visible dans vSphere, arrêt propre depuis vCenter.
+- Menu « Planning » dans l'interface : la semaine type de chaque profil en un coup d'œil, accès direct à son planning. Lien « Planning » aussi dans la liste des profils.
+- Le planning se modifie pendant une copie et s'applique immédiatement (auparavant il fallait arrêter la tâche).
+- Bouton « Ajouter une plage » dans le planning (en plus du glisser dans la grille).
+- Disque agrandi dans l'hyperviseur : `/` est étendu automatiquement au premier démarrage, ou plus tard avec `nfs2s3-agrandir-disque`.
+
+### Corrigé
+- Le planning n'était accessible que depuis la fiche d'un profil existant : il était introuvable depuis le menu.
 
 ## [0.3.0] - 2026-12-20
 

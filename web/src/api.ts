@@ -82,6 +82,8 @@ export interface ProfileSummary {
   prefix?: string;
   job?: JobState;
   invalid?: string;
+  rate?: string | null;
+  schedule?: { timezone: string; windows: Window[] };
 }
 
 export interface Window { days: string[]; from: string; to: string; rate: string }

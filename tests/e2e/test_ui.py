@@ -123,7 +123,13 @@ def test_full_journey(live_server, s3):
         shot(page, "04-tableau-de-bord")
 
         # planning : une plage dessinée à la souris, puis enregistrée
-        page.goto(f"{base}/profiles/projets/planning")
+        # accès par le menu « Planning », vue d'ensemble, puis le planning du profil
+        page.get_by_role("link", name="Planning", exact=True).first.click()
+        pw.expect(page.get_by_role("heading", name="Planning", exact=True)).to_be_visible()
+        pw.expect(page.get_by_text("Aucune plage : la copie tourne en continu.")).to_be_visible()
+        shot(page, "05a-planning-ensemble")
+        page.get_by_role("link", name="Modifier le planning").click()
+        pw.expect(page.get_by_role("heading", name="Planning de projets")).to_be_visible()
         col = page.get_by_label("Plages du Mar")
         box = col.bounding_box()
         page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 8 * 20 + 2)
@@ -134,11 +140,16 @@ def test_full_journey(live_server, s3):
         pw.expect(page.get_by_label("À", exact=True)).to_have_value("19:00")
         page.get_by_role("button", name="Enregistrer").click()
         pw.expect(page.get_by_text("Planning enregistré")).to_be_visible()
+        # heure de fin simulée : 1 Tio à 200 Mio/s, bridé à 20 Mo/s le mardi en journée
+        pw.expect(page.get_by_text("Fin : ", exact=False).first).not_to_contain_text("au-delà", timeout=5000)
         shot(page, "05-planning")
         prof = s3  # noqa: F841
         import yaml
         saved = yaml.safe_load(page.request.get(f"{base}/api/profiles/projets/export").text())
         assert saved["schedule"]["windows"] == [{"days": ["tue"], "from": "08:00", "to": "19:00", "rate": "20MB/s"}]
+        page.get_by_role("link", name="Planning", exact=True).first.click()
+        pw.expect(page.get_by_text("Mar 08:00–19:00 : 20MB/s")).to_be_visible()
+        shot(page, "05b-planning-ensemble")
 
         # administration : un secret, jamais réaffiché
         page.get_by_role("link", name="Administration").click()
