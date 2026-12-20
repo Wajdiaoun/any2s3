@@ -2,6 +2,15 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.4.0] - 2026-12-20
+
+### Ajouté
+- OVA pour VMware vCenter / ESXi, jointe à chaque release : 2 vCPU, 4 Go, disque 20 Go dynamique, contrôleur VMware Paravirtual, carte VMXNET3.
+  - nom, adresse IP fixe, passerelle, DNS, domaine et NTP saisis à l'import (propriétés OVF) ; sans adresse : DHCP ;
+  - chaque VM déployée reçoit son certificat, son mot de passe admin, ses clés SSH et son machine-id ;
+  - testée avant publication : démarrage avec un contrôleur pvscsi et une carte vmxnet3, en DHCP puis avec une adresse fixe.
+- open-vm-tools installé (ISO et OVA) : adresse IP visible dans vSphere, arrêt propre depuis vCenter.
+
 ## [0.3.0] - 2026-12-20
 
 ### Ajouté
