@@ -17,6 +17,7 @@ Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/
 
 ### Corrigé
 - Le planning n'était accessible que depuis la fiche d'un profil existant : il était introuvable depuis le menu.
+- Message d'erreur « credentials: env » plus clair : il indique comment enregistrer les clés S3 (Administration › Secrets, ou /etc/nfs2s3/env).
 
 ## [0.3.0] - 2026-12-20
 

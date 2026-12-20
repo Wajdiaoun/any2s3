@@ -118,7 +118,11 @@ def resolve_s3_credentials(ref: str | None, store: SecretStore) -> S3Credentials
     if ref == "env":
         ak, sk = os.environ.get("AWS_ACCESS_KEY_ID"), os.environ.get("AWS_SECRET_ACCESS_KEY")
         if not ak or not sk:
-            raise ValueError("credentials: env, mais AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY ne sont pas définis")
+            raise ValueError(
+                "credentials: env, mais AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY ne sont pas définis. "
+                "Le plus simple : enregistrer les clés dans Administration › Secrets (type « Clés S3 »), "
+                "puis les choisir dans le profil, champ « Identifiants ». Sinon : les écrire dans "
+                "/etc/nfs2s3/env puis systemctl restart nfs2s3")
         return S3Credentials(ak, sk, os.environ.get("AWS_SESSION_TOKEN"))
     name = ref[4:] if ref.startswith("ref:") else ref
     value = store.get(name)
