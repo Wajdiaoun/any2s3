@@ -1,0 +1,197 @@
+"""Parcours complet dans un vrai navigateur : connexion, profil, test, copie, planning, administration.
+
+Demande Playwright et Chrome/Chromium ; ignoré sinon. NFS2S3_UI_SHOTS=<dossier> enregistre des captures.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import socket
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from ..conftest import write_file
+
+pw = pytest.importorskip("playwright.sync_api")
+CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
+STATIC = Path(__file__).resolve().parents[2] / "src" / "nfs2s3" / "web" / "static" / "index.html"
+pytestmark = [
+    pytest.mark.slow,
+    pytest.mark.skipif(not CHROME, reason="Chrome/Chromium introuvable"),
+    pytest.mark.skipif(not STATIC.exists(), reason="interface non construite (npm run build dans web/)"),
+]
+SHOTS = os.environ.get("NFS2S3_UI_SHOTS")
+PWD = "motdepasse-solide"
+
+
+@pytest.fixture
+def live_server(tmp_path, s3_endpoint, bucket):
+    import uvicorn
+
+    from nfs2s3.web.app import create_app
+    from nfs2s3.web.store import ServerConfig, ServerDB
+
+    state = tmp_path / "state"
+    db = ServerDB(state / "server.db")
+    db.add_user("alice", PWD, "admin")
+    db.close()
+    src = tmp_path / "racine" / "projets"
+    for i in range(30):
+        write_file(src / "docs" / f"f{i}.txt", 2000 + i, i)
+    write_file(src / "video.bin", 9 * 1024 * 1024, 7)
+    app = create_app(state, ServerConfig(browse_roots=[str(tmp_path / "racine")]))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    t = threading.Thread(target=server.run, daemon=True)
+    t.start()
+    while not server.started:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}", src, s3_endpoint, bucket
+    server.should_exit = True
+    t.join(10)
+
+
+def shot(page, name):
+    if SHOTS:
+        Path(SHOTS).mkdir(parents=True, exist_ok=True)
+        page.screenshot(path=str(Path(SHOTS) / f"{name}.png"), full_page=True)
+
+
+def test_full_journey(live_server, s3):
+    base, src, endpoint, bucket = live_server
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
+
+        # connexion
+        page.goto(base)
+        page.get_by_label("Utilisateur").fill("alice")
+        page.get_by_label("Mot de passe").fill("faux-mot-de-passe")
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("alert")).to_contain_text("incorrect")
+        shot(page, "01-connexion")
+        page.get_by_label("Mot de passe").fill(PWD)
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+
+        # nouveau profil, avec l'explorateur de répertoires
+        page.get_by_role("link", name="Nouvelle tâche").click()
+        page.get_by_label("Nom du profil").fill("projets")
+        page.get_by_role("button", name="Parcourir").click()
+        dialog = page.get_by_role("dialog")
+        dialog.get_by_role("button", name=src.parent.as_posix()).click()
+        dialog.get_by_role("button", name="projets").click()
+        dialog.get_by_role("button", name="Choisir ce répertoire").click()
+        pw.expect(page.get_by_label("Répertoire source (sur ce serveur)")).to_have_value(str(src))
+        page.get_by_label("Ignorer les fichiers modifiés depuis moins de").fill("")
+        page.get_by_label("Endpoint").fill(endpoint)
+        page.get_by_label("Bucket").fill(bucket)
+        page.get_by_label("Préfixe").fill("ui/")
+        page.get_by_label("Identifiants").select_option("env")
+        page.get_by_label("Taille de part").fill("5MiB")
+        page.get_by_label("Fichiers en parallèle").fill("0")
+        page.get_by_role("button", name="Enregistrer").click()
+        pw.expect(page.get_by_text("greater than or equal to 1")).to_be_visible()  # erreur sous le champ
+        page.get_by_label("Fichiers en parallèle").fill("4")
+        page.get_by_role("button", name="Tester").click()
+        checks = page.locator("ul.checks li")
+        pw.expect(checks.first).to_be_visible(timeout=20000)
+        assert page.get_by_role("img", name="Échec").count() == 0, page.locator("ul.checks").inner_text()
+        shot(page, "02-profil")
+
+        # lancement de la copie
+        page.goto(f"{base}/jobs/projets")
+        page.get_by_role("button", name="Lancer").click()
+        pw.expect(page.locator(".status").first).to_have_text("Terminée", timeout=60000)
+        pw.expect(page.get_by_text("31 (", exact=False).first).to_be_visible()
+        shot(page, "03-tache")
+        keys = [o["Key"] for o in s3.list_objects_v2(Bucket=bucket, Prefix="ui/")["Contents"]]
+        assert len(keys) == 31
+
+        # tableau de bord
+        page.get_by_role("link", name="Tableau de bord").first.click()
+        pw.expect(page.get_by_role("row", name="projets")).to_contain_text("Terminée")
+        shot(page, "04-tableau-de-bord")
+
+        # planning : une plage dessinée à la souris, puis enregistrée
+        page.goto(f"{base}/profiles/projets/planning")
+        col = page.get_by_label("Plages du Mar")
+        box = col.bounding_box()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 8 * 20 + 2)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] / 2, box["y"] + 19 * 20 + 2, steps=5)
+        page.mouse.up()
+        pw.expect(page.get_by_label("De", exact=True)).to_have_value("08:00")
+        pw.expect(page.get_by_label("À", exact=True)).to_have_value("19:00")
+        page.get_by_role("button", name="Enregistrer").click()
+        pw.expect(page.get_by_text("Planning enregistré")).to_be_visible()
+        shot(page, "05-planning")
+        prof = s3  # noqa: F841
+        import yaml
+        saved = yaml.safe_load(page.request.get(f"{base}/api/profiles/projets/export").text())
+        assert saved["schedule"]["windows"] == [{"days": ["tue"], "from": "08:00", "to": "19:00", "rate": "20MB/s"}]
+
+        # administration : un secret, jamais réaffiché
+        page.get_by_role("link", name="Administration").click()
+        page.get_by_role("tab", name="Secrets").click()
+        page.get_by_label("Nom", exact=True).fill("s3-prod")
+        page.get_by_label("Access key").fill("AKIA-TEST")
+        page.get_by_label("Secret key").fill("TRES-SECRET")
+        page.get_by_role("button", name="Enregistrer").click()
+        pw.expect(page.get_by_role("row", name="ref:s3-prod")).to_be_visible()
+        assert "TRES-SECRET" not in page.content()
+        page.get_by_role("tab", name="Journal d'audit").click()
+        pw.expect(page.get_by_text("secret enregistré")).to_be_visible()
+        shot(page, "06-administration")
+
+        # téléphone : le menu passe au-dessus, rien ne déborde
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.goto(f"{base}/jobs/projets")
+        pw.expect(page.get_by_role("heading", name="projets")).to_be_visible()
+        overflow = page.evaluate("document.documentElement.scrollWidth - document.documentElement.clientWidth")
+        assert overflow <= 1, overflow
+        shot(page, "07-telephone")
+
+        assert not errors, errors
+        browser.close()
+
+
+def test_pause_resume_stop_from_ui(live_server):
+
+    base, src, endpoint, bucket = live_server
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page.on("dialog", lambda d: d.accept())
+        page.goto(base)
+        page.get_by_label("Utilisateur").fill("alice")
+        page.get_by_label("Mot de passe").fill(PWD)
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+        body = {"source": {"path": str(src)},
+                "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "lent/", "credentials": "env"},
+                "copy": {"workers": 1, "part_concurrency": 1, "part_size": "5MiB", "multipart_threshold": "8MiB",
+                         "memory_budget": "64MiB", "rate": "1MiB/s"}}
+        r = page.request.put(f"{base}/api/profiles/lent", data=body, headers={"X-Requested-With": "nfs2s3"})
+        assert r.ok, r.text()
+        page.goto(f"{base}/jobs/lent")
+        page.get_by_role("button", name="Lancer").click()
+        pw.expect(page.get_by_role("button", name="Pause")).to_be_visible(timeout=15000)
+        pw.expect(page.locator(".status").first).to_have_text("Bridée")
+        shot(page, "08-tache-en-cours")
+        page.get_by_role("button", name="Pause").click()
+        pw.expect(page.locator(".status").first).to_have_text("En pause")
+        page.get_by_role("button", name="Reprendre").click()
+        pw.expect(page.locator(".status").first).to_have_text("Bridée")
+        page.get_by_role("button", name="Arrêter").click()
+        pw.expect(page.locator(".status").first).to_have_text("Interrompue", timeout=30000)
+        browser.close()

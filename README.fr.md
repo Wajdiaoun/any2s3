@@ -6,7 +6,7 @@
 
 Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (Scality RING / ARTESCA, MinIO, AWS…) **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.1 : le moteur et la commande `nfs2s3`. L'interface web, l'API et les fonctions avancées sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.2 : le moteur, la commande `nfs2s3` et l'**interface web**. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -33,7 +33,32 @@ sudo ln -s /opt/nfs2s3/bin/nfs2s3 /usr/local/bin/nfs2s3
 
 Python 3.9 (version par défaut de RHEL 9) fonctionne aussi, mais boto3 n'assure plus son support : préférez 3.11 ou 3.12.
 
-## Démarrage rapide
+## Interface web
+
+`nfs2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien).
+
+- **Tableau de bord** : tâches en cours, débit total, volume restant, échecs.
+- **Tâche** : progression, heure de fin (plages comprises), débit dans le temps, fichiers en cours et en échec ; lancer, simuler, mettre en pause, reprendre, arrêter, relancer les échecs.
+- **Profils** : formulaire complet avec explorateur des répertoires du serveur, test de connexion (source, S3, proxy, intégrité), import et export YAML.
+- **Planning** : grille de la semaine où l'on dessine les plages à la souris, avec heure de fin simulée.
+- **Administration** : comptes (lecture seule, opérateur, administrateur), secrets chiffrés jamais réaffichés, journal d'audit.
+
+Sécurité : mots de passe hachés (scrypt), verrouillage après 5 échecs, sessions en cookie `HttpOnly` + `SameSite=Strict`, en-tête anti-CSRF, explorateur limité aux racines déclarées, en-têtes CSP. Après un arrêt du service ou un reboot, les tâches interrompues repartent seules.
+
+```bash
+sudo /opt/nfs2s3/bin/pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"
+sudo useradd --system --home-dir /var/lib/nfs2s3 --create-home nfs2s3
+sudo cp deploy/server.yaml.example /var/lib/nfs2s3/server.yaml      # browse_roots, secure_cookies...
+sudo -u nfs2s3 /opt/nfs2s3/bin/nfs2s3 --state-dir /var/lib/nfs2s3 user add admin --role admin
+sudo cp deploy/systemd/nfs2s3.service /etc/systemd/system/ && sudo systemctl enable --now nfs2s3
+sudo cp deploy/nginx/nfs2s3.conf /etc/nginx/conf.d/                 # HTTPS avec le certificat de la CA interne
+sudo setsebool -P httpd_can_network_connect 1 && sudo systemctl reload nginx
+sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
+```
+
+L'utilisateur `nfs2s3` doit pouvoir lire les montages sources (groupe ou ACL). L'API est documentée sur `/api/docs`.
+
+## Démarrage rapide (ligne de commande)
 
 ```bash
 # 1. un profil modèle, à adapter
@@ -101,6 +126,8 @@ Un profil ne contient aucun secret : il s'exporte (`nfs2s3 profile export`) et s
 | `nfs2s3 abort-uploads PROFIL` | annuler les uploads multipart ouverts |
 | `nfs2s3 profile init/validate/export` | profils |
 | `nfs2s3 secret set/list/delete` | secrets chiffrés (AES-256-GCM, clé maître en 0600) |
+| `nfs2s3 serve` | interface web (`--host`, `--port`, ou `server.yaml`) |
+| `nfs2s3 user add/passwd/list/delete` | comptes de l'interface web |
 
 Codes retour : `0` terminé, `1` terminé avec des échecs, `3` interrompu (reprenable), `64` erreur d'usage, `75` tâche déjà en cours.
 
@@ -110,9 +137,11 @@ Codes retour : `0` terminé, `1` terminé avec des échecs, `3` interrompu (repr
 
 ```bash
 pip install -e ".[test]"
-pytest                          # ~90 tests, contre moto ET un serveur S3 sur disque
+pytest                          # ~100 tests : moteur, API, et parcours complet dans Chrome (Playwright)
 NFS2S3_BIG_TEST=6 pytest tests/integration/test_big.py   # fichier de 6 Gio (> limite PutObject)
 ```
+
+Interface : `cd web && npm ci && npm run build` (le résultat est livré dans `src/nfs2s3/web/static`, Node n'est pas nécessaire sur le serveur).
 
 Les tests couvrent notamment : `kill -9` en plein multipart puis reprise sans renvoi, `SIGINT`, double lancement, upload purgé côté S3, coupures réseau aléatoires, proxy HTTP authentifié et `no_proxy`, limite de débit, pause planifiée, fichier modifié pendant l'envoi, liens, FIFO, noms non UTF-8, objets existants, coupe-circuit, et Python 3.9 à 3.13.
 
