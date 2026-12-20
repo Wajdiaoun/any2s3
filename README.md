@@ -36,6 +36,10 @@ It creates the `nfs2s3` system user, a hardened systemd service, `/etc/nfs2s3/se
 
 Each release also ships `nfs2s3-<version>-rocky9-x86_64.iso`: a fully automatic, offline install of Rocky Linux 9 + nfs2s3 (about 3 minutes). It **wipes the first disk only**. Default root password `nfs2s3`, which must be changed at first login; the web UI `admin` password is generated at first boot in `/root/nfs2s3-admin.txt`; HTTPS with a per-machine certificate; SELinux enforcing.
 
+## VMware OVA
+
+Each release also ships `nfs2s3-<version>-x86_64.ova` (2 vCPU, 4 GB RAM, 20 GB thin disk, PVSCSI, VMXNET3, open-vm-tools). When deploying from vCenter, the "Customize template" step asks for hostname, IP/prefix, gateway, DNS, domain and NTP (empty IP = DHCP). Same credentials as the ISO; each deployed VM gets its own certificate, admin password, SSH host keys and machine-id.
+
 ## Tests
 
 ```bash

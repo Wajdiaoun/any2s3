@@ -87,7 +87,7 @@ jobs:
             if curl -skf https://localhost:8443/api/health; then echo; break; fi
             sleep 5
           done
-          curl -skf https://localhost:8443/api/health
+          curl -skf https://localhost:8443/api/health || { tail -150 boot.log; exit 1; }
           curl -sk https://localhost:8443/ | grep -q '<div id="root">'
           test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/)" = 301
           test "$(curl -sk -o /dev/null -w '%{http_code}' https://localhost:8443/api/profiles)" = 401
@@ -175,7 +175,7 @@ jobs:
             -netdev user,id=n0,hostfwd=tcp::8443-:443 -device vmxnet3,netdev=n0,addr=0x0b > boot-dhcp.log 2>&1 &
           echo $! > qemu.pid
           for i in $(seq 1 90); do curl -skf https://localhost:8443/api/health && break; sleep 5; done
-          echo; curl -skf https://localhost:8443/api/health
+          echo; curl -skf https://localhost:8443/api/health || { tail -150 boot-dhcp.log; exit 1; }
           sleep 15
           grep -a "nfs2s3 - interface web" boot-dhcp.log
           kill "$(cat qemu.pid)"; sleep 3
@@ -195,15 +195,26 @@ jobs:
           </Environment>
           XML
           cp base.qcow2 fixe.qcow2
+          qemu-img resize fixe.qcow2 30G       # disque agrandi à l'import : / doit suivre
           qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic \
             -fw_cfg name=opt/nfs2s3/ovfenv,file=env.xml \
             -device pvscsi,id=pv -drive file=fixe.qcow2,if=none,id=d0 -device scsi-hd,drive=d0,bus=pv.0 \
             -netdev user,id=n0,hostfwd=tcp::9443-10.0.2.50:443 -device vmxnet3,netdev=n0,addr=0x0b > boot-fixe.log 2>&1 &
           for i in $(seq 1 90); do curl -skf https://localhost:9443/api/health && break; sleep 5; done
-          echo; curl -skf https://localhost:9443/api/health
+          echo; curl -skf https://localhost:9443/api/health || { tail -150 boot-fixe.log; exit 1; }
           sleep 15
           grep -a "https://10.0.2.50/" boot-fixe.log
           grep -a "nfs2s3-test" boot-fixe.log
+          pkill -f fixe.qcow2; sleep 5
+          # contrôle hors ligne : partition LVM et volume racine étendus aux 30 Go
+          qemu-img convert -O raw fixe.qcow2 fixe.raw
+          sudo apt-get install -y -q lvm2 >/dev/null
+          LOOP=$(sudo losetup -fP --show fixe.raw)
+          sudo sfdisk -l "$LOOP"
+          sudo pvscan --cache >/dev/null 2>&1 || true
+          sudo vgscan >/dev/null 2>&1; sudo pvs; sudo lvs
+          ROOTSIZE=$(sudo lvs --noheadings --units g --nosuffix -o lv_size -S lv_name=root | tr -d ' ' | cut -d. -f1)
+          echo "volume racine : ${ROOTSIZE} Go"; test "$ROOTSIZE" -ge 25
           echo "OVA OK"
       - if: always()
         uses: actions/upload-artifact@v4

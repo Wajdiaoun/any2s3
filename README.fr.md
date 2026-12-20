@@ -36,6 +36,27 @@ Le réseau est en DHCP (à fixer ensuite avec `nmtui`), le clavier en français,
 
 Construire l'ISO soi-même (sur Rocky/RHEL 9, en root) : `iso/build-iso.sh dist/nfs2s3-<version>-1.el9.x86_64.rpm`.
 
+## OVA pour VMware
+
+Chaque release fournit aussi `nfs2s3-<version>-x86_64.ova` : la même installation, déjà faite, à importer dans vCenter (« Déployer un modèle OVF »). Matériel : 2 vCPU, 4 Go de RAM, disque de 20 Go en allocation dynamique, contrôleur VMware Paravirtual, carte VMXNET3, open-vm-tools inclus.
+
+À l'import, l'étape « Personnaliser le modèle » propose :
+
+| Champ | Exemple | Vide |
+|---|---|---|
+| Nom de la machine | `nfs2s3-mrs` | `nfs2s3` |
+| Adresse IP / masque | `10.13.60.50/24` | DHCP |
+| Passerelle | `10.13.60.1` | |
+| Serveurs DNS | `10.13.1.10,10.13.1.11` | ceux du DHCP |
+| Domaine DNS | `mondomaine.fr` | |
+| Serveurs NTP | `ntp1.mondomaine.fr` | serveurs publics Rocky |
+
+Ces valeurs sont appliquées au premier démarrage (une valeur invalide est ignorée et notée dans le journal : `journalctl -u nfs2s3-firstboot`). Ensuite, mêmes identifiants que l'ISO : `root` / `nfs2s3` à changer à la première connexion, compte `admin` de l'interface dans `/root/nfs2s3-admin.txt`. Chaque VM déployée a son propre certificat, son propre mot de passe admin, ses propres clés SSH et son propre machine-id.
+
+Sur un ESXi seul (sans vCenter), les champs ne sont pas toujours transmis : la VM démarre alors en DHCP, et l'adresse se règle avec `nmtui`. Pour agrandir le disque : l'agrandir dans vSphere, puis lancer `nfs2s3-agrandir-disque` (étend la partition, le LVM et `/`, sans arrêt).
+
+Sous KVM / Proxmox, convertir le disque (`tar xf nfs2s3-*.ova && qemu-img convert -O qcow2 nfs2s3-*-disk1.vmdk nfs2s3.qcow2`) ; les mêmes paramètres peuvent être fournis par `-fw_cfg name=opt/nfs2s3/ovfenv,file=env.xml` (environnement OVF).
+
 ## Installation (RHEL 9)
 
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
