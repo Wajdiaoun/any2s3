@@ -99,3 +99,115 @@ jobs:
         with:
           name: iso-test-logs
           path: "*.log"
+
+  build-ova:
+    needs: build-iso
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: nfs2s3-iso
+      - name: KVM et QEMU
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86 qemu-utils xorriso
+      - name: Installation en mode OVA (machine générique, jamais démarrée)
+        run: |
+          ISO=$(ls nfs2s3-*.iso)
+          VOL=$(xorriso -indev "$ISO" -pvd_info 2>/dev/null | sed -n 's/^Volume Id *: //p')
+          xorriso -osirrox on -indev "$ISO" -extract /images/pxeboot/vmlinuz vmlinuz -extract /images/pxeboot/initrd.img initrd.img >/dev/null 2>&1
+          qemu-img create -f qcow2 ova.qcow2 20G
+          timeout 40m qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic -no-reboot \
+            -kernel vmlinuz -initrd initrd.img \
+            -append "inst.stage2=hd:LABEL=$VOL inst.ks=hd:LABEL=$VOL:/ks.cfg console=ttyS0,115200 inst.cmdline panic=5 nfs2s3.ova" \
+            -cdrom "$ISO" -drive file=ova.qcow2,if=virtio \
+            -nic user,model=virtio-net-pci > install-ova.log 2>&1 || true
+          grep -a -q -i "reboot" install-ova.log && ! grep -a -q "Kernel panic" install-ova.log || { tail -120 install-ova.log; exit 1; }
+      - name: Construction de l'OVA
+        run: |
+          V=$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)
+          iso/build-ova.sh ova.qcow2 "$V" dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nfs2s3-ova
+          path: dist/*.ova
+          compression-level: 0
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ova-build-logs
+          path: "*.log"
+
+  test-ova:
+    needs: build-ova
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: nfs2s3-ova
+      - name: KVM et QEMU
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -q && sudo apt-get install -y -q qemu-system-x86 qemu-utils libxml2-utils
+      - name: Contenu de l'OVA (ordre, manifeste, OVF)
+        run: |
+          OVA=$(ls nfs2s3-*.ova)
+          tar -tf "$OVA" | tee liste.txt
+          head -1 liste.txt | grep -q '\.ovf$'
+          sed -n 2p liste.txt | grep -q '\.mf$'
+          mkdir x && tar -C x -xf "$OVA"
+          (cd x && sed -n 's/^SHA256(\(.*\))= \(.*\)/\2  \1/p' ./*.mf | sha256sum -c)
+          xmllint --noout x/*.ovf
+          qemu-img info x/*.vmdk
+          qemu-img check x/*.vmdk
+          # disque de base relu depuis le VMDK de l'OVA
+          qemu-img convert -O qcow2 x/*.vmdk base.qcow2
+      - name: Démarrage en DHCP (contrôleur pvscsi et carte vmxnet3, comme sous VMware)
+        run: |
+          cp base.qcow2 dhcp.qcow2
+          qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic \
+            -device pvscsi,id=pv -drive file=dhcp.qcow2,if=none,id=d0 -device scsi-hd,drive=d0,bus=pv.0 \
+            -netdev user,id=n0,hostfwd=tcp::8443-:443 -device vmxnet3,netdev=n0,addr=0x0b > boot-dhcp.log 2>&1 &
+          echo $! > qemu.pid
+          for i in $(seq 1 90); do curl -skf https://localhost:8443/api/health && break; sleep 5; done
+          echo; curl -skf https://localhost:8443/api/health
+          sleep 15
+          grep -a "nfs2s3 - interface web" boot-dhcp.log
+          kill "$(cat qemu.pid)"; sleep 3
+      - name: Démarrage avec propriétés OVF (IP fixe, nom, DNS, NTP)
+        run: |
+          cat > env.xml <<'XML'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <Environment xmlns="http://schemas.dmtf.org/ovf/environment/1" xmlns:oe="http://schemas.dmtf.org/ovf/environment/1">
+            <PropertySection>
+              <Property oe:key="nfs2s3.hostname" oe:value="nfs2s3-test"/>
+              <Property oe:key="nfs2s3.domain" oe:value="exemple.lan"/>
+              <Property oe:key="nfs2s3.ip" oe:value="10.0.2.50/24"/>
+              <Property oe:key="nfs2s3.gateway" oe:value="10.0.2.2"/>
+              <Property oe:key="nfs2s3.dns" oe:value="10.0.2.3"/>
+              <Property oe:key="nfs2s3.ntp" oe:value="10.0.2.2"/>
+            </PropertySection>
+          </Environment>
+          XML
+          cp base.qcow2 fixe.qcow2
+          qemu-system-x86_64 -enable-kvm -cpu host -m 4096 -smp 2 -nographic \
+            -fw_cfg name=opt/nfs2s3/ovfenv,file=env.xml \
+            -device pvscsi,id=pv -drive file=fixe.qcow2,if=none,id=d0 -device scsi-hd,drive=d0,bus=pv.0 \
+            -netdev user,id=n0,hostfwd=tcp::9443-10.0.2.50:443 -device vmxnet3,netdev=n0,addr=0x0b > boot-fixe.log 2>&1 &
+          for i in $(seq 1 90); do curl -skf https://localhost:9443/api/health && break; sleep 5; done
+          echo; curl -skf https://localhost:9443/api/health
+          sleep 15
+          grep -a "https://10.0.2.50/" boot-fixe.log
+          grep -a "nfs2s3-test" boot-fixe.log
+          echo "OVA OK"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ova-test-logs
+          path: "*.log"
+
