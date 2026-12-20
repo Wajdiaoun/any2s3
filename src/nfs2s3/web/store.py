@@ -40,9 +40,12 @@ class ServerConfig(BaseModel):
 
     @classmethod
     def load(cls, state_dir: Path) -> "ServerConfig":
-        f = Path(state_dir) / "server.yaml"
-        if f.exists():
-            return cls.model_validate(yaml.safe_load(f.read_text(encoding="utf-8")) or {})
+        """NFS2S3_CONFIG, sinon <état>/server.yaml, sinon /etc/nfs2s3/server.yaml (installation RPM)."""
+        env = os.environ.get("NFS2S3_CONFIG")
+        candidates = [Path(env)] if env else [Path(state_dir) / "server.yaml", Path("/etc/nfs2s3/server.yaml")]
+        for f in candidates:
+            if f.exists():
+                return cls.model_validate(yaml.safe_load(f.read_text(encoding="utf-8")) or {})
         return cls()
 
 

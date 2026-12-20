@@ -24,14 +24,19 @@ L'outil n'impose aucune limite : la taille de part s'agrandit automatiquement po
 
 ## Installation (RHEL 9)
 
+Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
+
 ```bash
-sudo dnf install -y python3.12 python3.12-pip
-sudo python3.12 -m venv /opt/nfs2s3
-sudo /opt/nfs2s3/bin/pip install "git+https://github.com/Wajdiaoun/nfs2s3"
-sudo ln -s /opt/nfs2s3/bin/nfs2s3 /usr/local/bin/nfs2s3
+sudo dnf install ./nfs2s3-0.2.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo nfs2s3 user add admin --role admin               # compte de l'interface web
+sudo systemctl enable --now nfs2s3                    # interface sur http://127.0.0.1:8080
 ```
 
-Python 3.9 (version par défaut de RHEL 9) fonctionne aussi, mais boto3 n'assure plus son support : préférez 3.11 ou 3.12.
+Le paquet crée l'utilisateur système `nfs2s3`, le service `nfs2s3.service` (durci), la configuration `/etc/nfs2s3/server.yaml` et l'état dans `/var/lib/nfs2s3`. La commande `nfs2s3`, lancée en root, s'exécute sous l'utilisateur `nfs2s3` pour que le service puisse relire ce qu'elle crée. Une mise à jour (`dnf upgrade ./nfs2s3-*.rpm`) garde la configuration et l'état ; une désinstallation garde l'état. L'utilisateur `nfs2s3` doit pouvoir lire les répertoires sources (groupe ou ACL).
+
+Le RPM est construit à chaque version par GitHub Actions (et testé dans Rocky Linux 9), ou à la main : `packaging/rpm/build-rpm.sh` (python3, pip et rpmbuild suffisent, sur n'importe quel Linux).
+
+Sans RPM : `pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"` dans un environnement Python 3.11 ou 3.12.
 
 ## Interface web
 
@@ -45,18 +50,16 @@ Python 3.9 (version par défaut de RHEL 9) fonctionne aussi, mais boto3 n'assure
 
 Sécurité : mots de passe hachés (scrypt), verrouillage après 5 échecs, sessions en cookie `HttpOnly` + `SameSite=Strict`, en-tête anti-CSRF, explorateur limité aux racines déclarées, en-têtes CSP. Après un arrêt du service ou un reboot, les tâches interrompues repartent seules.
 
+Accès en HTTPS avec nginx et le certificat de la CA interne :
+
 ```bash
-sudo /opt/nfs2s3/bin/pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"
-sudo useradd --system --home-dir /var/lib/nfs2s3 --create-home nfs2s3
-sudo cp deploy/server.yaml.example /var/lib/nfs2s3/server.yaml      # browse_roots, secure_cookies...
-sudo -u nfs2s3 /opt/nfs2s3/bin/nfs2s3 --state-dir /var/lib/nfs2s3 user add admin --role admin
-sudo cp deploy/systemd/nfs2s3.service /etc/systemd/system/ && sudo systemctl enable --now nfs2s3
-sudo cp deploy/nginx/nfs2s3.conf /etc/nginx/conf.d/                 # HTTPS avec le certificat de la CA interne
+sudo cp /usr/share/doc/nfs2s3/nginx-nfs2s3.conf /etc/nginx/conf.d/nfs2s3.conf   # adapter nom et certificats
+sudo sed -i 's/^secure_cookies: false/secure_cookies: true/' /etc/nfs2s3/server.yaml && sudo systemctl restart nfs2s3
 sudo setsebool -P httpd_can_network_connect 1 && sudo systemctl reload nginx
 sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
 ```
 
-L'utilisateur `nfs2s3` doit pouvoir lire les montages sources (groupe ou ACL). L'API est documentée sur `/api/docs`.
+L'API est documentée sur `/api/docs`.
 
 ## Démarrage rapide (ligne de commande)
 

@@ -7,3 +7,4 @@ dist/
 .pytest_cache/
 nfs2s3_logs/
 web/node_modules/
+dist/

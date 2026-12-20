@@ -1,0 +1,34 @@
+[Unit]
+Description=nfs2s3 - migration de fichiers vers S3 (interface web)
+Documentation=https://github.com/Wajdiaoun/nfs2s3
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nfs2s3
+Group=nfs2s3
+Environment=NFS2S3_STATE_DIR=/var/lib/nfs2s3
+# Variables optionnelles (AWS_ACCESS_KEY_ID... si un profil utilise « credentials: env ») :
+EnvironmentFile=-/etc/nfs2s3/env
+ExecStart=/usr/bin/nfs2s3 serve
+Restart=on-failure
+RestartSec=5
+# laisse aux parts en cours le temps de se terminer ; les tâches repartent au démarrage suivant
+TimeoutStopSec=120
+KillSignal=SIGTERM
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nfs2s3
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
