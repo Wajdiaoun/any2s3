@@ -20,18 +20,17 @@ Migrates file data (NFS, mounted SMB, local disk) to S3 storage (Scality RING / 
 
 File size: the part size grows automatically to stay under 10,000 parts (about 525 MiB for a 5 TiB file). The only limit is the target's maximum **object** size: 5 TiB on AWS (`copy.max_object_size`).
 
-## Quick start (RHEL 9)
+## Install (RHEL 9)
+
+One self-contained RPM (all Python dependencies bundled, offline install):
 
 ```bash
-sudo dnf install -y python3.12 python3.12-pip
-sudo python3.12 -m venv /opt/nfs2s3 && sudo /opt/nfs2s3/bin/pip install "git+https://github.com/Wajdiaoun/nfs2s3"
-nfs2s3 profile init projects -o projects.yaml       # edit it
-nfs2s3 secret set s3-prod --s3 --access-key AKIA... # encrypted locally
-nfs2s3 test projects.yaml
-nfs2s3 run projects.yaml --dry-run && nfs2s3 run projects.yaml
+sudo dnf install ./nfs2s3-0.2.0-1.el9.x86_64.rpm
+sudo nfs2s3 user add admin --role admin
+sudo systemctl enable --now nfs2s3        # web UI on http://127.0.0.1:8080
 ```
 
-See the [French README](README.fr.md) for the full profile reference and commands.
+It creates the `nfs2s3` system user, a hardened systemd service, `/etc/nfs2s3/server.yaml` and `/var/lib/nfs2s3`. Built and tested in Rocky Linux 9 by GitHub Actions, or by hand with `packaging/rpm/build-rpm.sh`. See the [French README](README.fr.md) for the full reference.
 
 ## Tests
 
