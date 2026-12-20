@@ -49,6 +49,8 @@ case "$COMPS" in
     *.gz) gzip -dc "$COMPS" > "$WORK/comps.xml" ;;
     *) cp "$COMPS" "$WORK/comps.xml" ;;
 esac
+echo "    ISO de démarrage : $(du -h "$BOOT_ISO" | cut -f1) ; plus gros paquets :"
+ls -S -s --block-size=M "$REPO/Packages" | head -15 | sed 's/^/      /'
 createrepo_c -q -g "$WORK/comps.xml" "$REPO"
 echo "    $(ls "$REPO/Packages" | wc -l) paquets, $(du -sh "$REPO" | cut -f1)"
 
