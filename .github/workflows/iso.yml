@@ -71,7 +71,7 @@ jobs:
           qemu-img create -f qcow2 data.qcow2 2G      # second disque : ne doit pas être touché
           timeout 40m qemu-system-x86_64 -enable-kvm -cpu host -m 3072 -smp 2 -nographic -no-reboot \
             -kernel vmlinuz -initrd initrd.img \
-            -append "inst.stage2=hd:LABEL=$VOL inst.ks=hd:LABEL=$VOL:/ks.cfg console=ttyS0,115200 inst.text panic=5" \
+            -append "inst.stage2=hd:LABEL=$VOL inst.ks=hd:LABEL=$VOL:/ks.cfg console=ttyS0,115200 inst.cmdline panic=5" \
             -cdrom "$ISO" -drive file=disk.qcow2,if=virtio -drive file=data.qcow2,if=virtio \
             -nic user,model=virtio-net-pci > install.log 2>&1 || true
           grep -a -E "Installing|Running|rror|Configuring|disque|Missing|missing" install.log | tail -80
