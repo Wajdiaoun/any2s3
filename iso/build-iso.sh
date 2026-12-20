@@ -37,6 +37,7 @@ PKGS=(@core kernel nginx firewalld chrony openssh-server openssl curl nfs-utils 
       python3.11 util-linux shadow-utils systemd)
 dnf install -y --installroot="$WORK/installroot" --releasever=9 --setopt=reposdir=/etc/yum.repos.d --setopt=varsdir=/etc/dnf/vars \
     --setopt=install_weak_deps=False --setopt=cachedir="$WORK/cache" --downloadonly \
+    --exclude='linux-firmware*' --exclude='*-firmware' \
     --downloaddir="$REPO/Packages" "${PKGS[@]}" >/dev/null
 cp "$RPM" "$REPO/Packages/"
 COMPS="$(find /var/cache/dnf "$WORK/cache" -name '*comps*BaseOS*.xml*' 2>/dev/null | head -1)"
@@ -50,7 +51,7 @@ case "$COMPS" in
     *) cp "$COMPS" "$WORK/comps.xml" ;;
 esac
 echo "    ISO de démarrage : $(du -h "$BOOT_ISO" | cut -f1) ; plus gros paquets :"
-ls -S -s --block-size=M "$REPO/Packages" | head -15 | sed 's/^/      /'
+{ ls -S -s --block-size=M "$REPO/Packages" | head -12 | sed 's/^/      /'; } || true
 createrepo_c -q -g "$WORK/comps.xml" "$REPO"
 echo "    $(ls "$REPO/Packages" | wc -l) paquets, $(du -sh "$REPO" | cut -f1)"
 
