@@ -400,6 +400,58 @@ def cmd_secret(args) -> int:
     return EXIT_USAGE
 
 
+def cmd_serve(args) -> int:
+    try:
+        import uvicorn
+
+        from .web.app import create_app
+        from .web.store import ServerConfig
+    except ImportError:
+        print("ERREUR : l'interface web demande les dépendances « web » : pip install 'nfs2s3[web]'", file=sys.stderr)
+        return EXIT_USAGE
+    cfg = ServerConfig.load(Path(args.state_dir))
+    host = args.host or cfg.host
+    port = args.port or cfg.port
+    _setup_logging(None, args.verbose)
+    logging.getLogger().handlers[0].setLevel(logging.INFO)
+    app = create_app(args.state_dir, cfg)
+    if not app.state.db.users():
+        print("aucun utilisateur : créer un administrateur avec « nfs2s3 user add <nom> --role admin »", file=sys.stderr)
+    print(f"nfs2s3 {__version__} : http://{host}:{port}  (état : {args.state_dir})")
+    uvicorn.run(app, host=host, port=port, log_level="warning", proxy_headers=True, forwarded_allow_ips="127.0.0.1")
+    return EXIT_OK
+
+
+def cmd_user(args) -> int:
+    from .web.store import ServerDB
+
+    db = ServerDB(Path(args.state_dir) / "server.db")
+    try:
+        if args.action == "list":
+            for u in db.users():
+                print(f"{u['username']}\t{u['role']}")
+            return EXIT_OK
+        if args.action == "delete":
+            db.delete_user(args.name)
+            print(f"utilisateur supprimé : {args.name}")
+            return EXIT_OK
+        pwd = os.environ.get("NFS2S3_PASSWORD")
+        if not pwd:
+            pwd = getpass.getpass("mot de passe (10 caractères min.) : ")
+            if pwd != getpass.getpass("confirmation : "):
+                print("ERREUR : les mots de passe diffèrent", file=sys.stderr)
+                return EXIT_USAGE
+        if args.action == "add":
+            db.add_user(args.name, pwd, args.role)
+            print(f"utilisateur créé : {args.name} ({args.role})")
+        else:
+            db.update_user(args.name, password=pwd)
+            print(f"mot de passe changé : {args.name}")
+        return EXIT_OK
+    finally:
+        db.close()
+
+
 # ---------------------------------------------------------------- parseur
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="nfs2s3", description="Migration robuste de fichiers vers S3.")
@@ -461,6 +513,23 @@ def build_parser() -> argparse.ArgumentParser:
     sd = ses.add_parser("delete")
     sd.add_argument("name")
     se.set_defaults(func=cmd_secret)
+
+    sv = sub.add_parser("serve", help="lancer l'interface web")
+    sv.add_argument("--host", help="adresse d'écoute (défaut : server.yaml, sinon 127.0.0.1)")
+    sv.add_argument("--port", type=int, help="port (défaut : server.yaml, sinon 8080)")
+    sv.set_defaults(func=cmd_serve)
+
+    us = sub.add_parser("user", help="gérer les comptes de l'interface web")
+    uss = us.add_subparsers(dest="action", required=True)
+    ua = uss.add_parser("add")
+    ua.add_argument("name")
+    ua.add_argument("--role", choices=["viewer", "operator", "admin"], default="viewer")
+    up = uss.add_parser("passwd")
+    up.add_argument("name")
+    uss.add_parser("list")
+    ud = uss.add_parser("delete")
+    ud.add_argument("name")
+    us.set_defaults(func=cmd_user)
     return p
 
 

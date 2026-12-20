@@ -1,0 +1,35 @@
+# /etc/systemd/system/nfs2s3.service — interface web nfs2s3
+[Unit]
+Description=nfs2s3 - migration de fichiers vers S3 (interface web)
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nfs2s3
+Group=nfs2s3
+Environment=NFS2S3_STATE_DIR=/var/lib/nfs2s3
+# Clés passées par l'environnement (si les profils utilisent « credentials: env ») :
+# EnvironmentFile=-/etc/nfs2s3/env
+ExecStart=/opt/nfs2s3/bin/nfs2s3 --state-dir /var/lib/nfs2s3 serve
+Restart=on-failure
+RestartSec=5
+# laisse le temps aux parts en cours de se terminer ; les tâches repartent au démarrage suivant
+TimeoutStopSec=120
+KillSignal=SIGTERM
+
+# durcissement
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/nfs2s3
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,254 @@
+"""État du serveur web : configuration, utilisateurs, sessions, journal d'audit, profils."""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import List, Optional
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from ..profiles.model import Profile
+
+ROLES = ("viewer", "operator", "admin")
+_USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+
+# ------------------------------------------------------------------ configuration
+class ServerConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    host: str = "127.0.0.1"
+    port: int = 8080
+    browse_roots: List[str] = Field(default_factory=lambda: ["/mnt", "/srv", "/data"])
+    secure_cookies: bool = False      # True derrière HTTPS (nginx)
+    session_hours: float = 12
+    max_login_failures: int = 5
+    lockout_minutes: float = 5
+    resume_on_start: bool = True     # relance les tâches interrompues par un arrêt du service
+
+    @classmethod
+    def load(cls, state_dir: Path) -> "ServerConfig":
+        f = Path(state_dir) / "server.yaml"
+        if f.exists():
+            return cls.model_validate(yaml.safe_load(f.read_text(encoding="utf-8")) or {})
+        return cls()
+
+
+# ------------------------------------------------------------------ mots de passe
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.scrypt(password.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
+    return f"scrypt$16384$8$1${salt.hex()}${dk.hex()}"
+
+
+def verify_password(password: str, stored: str) -> bool:
+    try:
+        algo, n, r, p, salt, dk = stored.split("$")
+        if algo != "scrypt":
+            return False
+        got = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt), n=int(n), r=int(r), p=int(p),
+                             dklen=len(bytes.fromhex(dk)))
+        return hmac.compare_digest(got, bytes.fromhex(dk))
+    except (ValueError, TypeError):
+        return False
+
+
+# ------------------------------------------------------------------ base du serveur
+_SCHEMA = """
+CREATE TABLE IF NOT EXISTS users (
+    username TEXT PRIMARY KEY,
+    password TEXT NOT NULL,
+    role     TEXT NOT NULL,
+    created  REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    username   TEXT NOT NULL REFERENCES users(username) ON DELETE CASCADE,
+    expires    REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS audit (
+    id       INTEGER PRIMARY KEY,
+    at       REAL NOT NULL,
+    username TEXT,
+    action   TEXT NOT NULL,
+    target   TEXT,
+    detail   TEXT
+);
+CREATE TABLE IF NOT EXISTS login_failures (
+    username TEXT PRIMARY KEY,
+    count    INTEGER NOT NULL,
+    last     REAL NOT NULL
+);
+"""
+
+
+@dataclass
+class User:
+    username: str
+    role: str
+
+    def can(self, role: str) -> bool:
+        return ROLES.index(self.role) >= ROLES.index(role)
+
+
+class ServerDB:
+    def __init__(self, path: Path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+        self._db = sqlite3.connect(str(path), check_same_thread=False, isolation_level=None, timeout=30)
+        self._db.execute("PRAGMA journal_mode=WAL")
+        self._db.execute("PRAGMA foreign_keys=ON")
+        self._db.executescript(_SCHEMA)
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+
+    def close(self) -> None:
+        with self._lock:
+            self._db.close()
+
+    # utilisateurs
+    def add_user(self, username: str, password: str, role: str) -> None:
+        if not _USER_RE.match(username):
+            raise ValueError("nom d'utilisateur invalide (lettres, chiffres, . _ @ -)")
+        if role not in ROLES:
+            raise ValueError(f"rôle inconnu : {role} ({', '.join(ROLES)})")
+        if len(password) < 10:
+            raise ValueError("mot de passe trop court (10 caractères minimum)")
+        with self._lock:
+            try:
+                self._db.execute("INSERT INTO users VALUES(?,?,?,?)", (username, hash_password(password), role, time.time()))
+            except sqlite3.IntegrityError as exc:
+                raise ValueError(f"l'utilisateur {username} existe déjà") from exc
+
+    def update_user(self, username: str, *, password: str | None = None, role: str | None = None) -> None:
+        if role is not None and role not in ROLES:
+            raise ValueError(f"rôle inconnu : {role}")
+        if password is not None and len(password) < 10:
+            raise ValueError("mot de passe trop court (10 caractères minimum)")
+        with self._lock:
+            if not self._db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
+                raise KeyError(username)
+            if role is not None:
+                self._db.execute("UPDATE users SET role=? WHERE username=?", (role, username))
+            if password is not None:
+                self._db.execute("UPDATE users SET password=? WHERE username=?", (hash_password(password), username))
+                self._db.execute("DELETE FROM sessions WHERE username=?", (username,))
+
+    def delete_user(self, username: str) -> None:
+        with self._lock:
+            if not self._db.execute("DELETE FROM users WHERE username=?", (username,)).rowcount:
+                raise KeyError(username)
+
+    def users(self) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT username, role, created FROM users ORDER BY username").fetchall()
+        return [{"username": u, "role": r, "created": c} for u, r, c in rows]
+
+    def count_admins(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
+
+    # connexion
+    def authenticate(self, username: str, password: str, max_failures: int, lockout_s: float) -> User | None:
+        """Renvoie l'utilisateur, None si refusé ; lève PermissionError si verrouillé."""
+        now = time.time()
+        with self._lock:
+            fail = self._db.execute("SELECT count, last FROM login_failures WHERE username=?", (username,)).fetchone()
+            if fail and fail[0] >= max_failures and now - fail[1] < lockout_s:
+                raise PermissionError("trop d'échecs de connexion : compte verrouillé quelques minutes")
+            row = self._db.execute("SELECT password, role FROM users WHERE username=?", (username,)).fetchone()
+        ok = row is not None and verify_password(password, row[0])
+        if row is None:
+            verify_password(password, hash_password("leurre-temps-constant"))  # même durée qu'un vrai essai
+        with self._lock:
+            if ok:
+                self._db.execute("DELETE FROM login_failures WHERE username=?", (username,))
+                return User(username, row[1])
+            count = (fail[0] if fail and now - fail[1] < lockout_s else 0) + 1
+            self._db.execute("INSERT INTO login_failures VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET count=?, last=?",
+                             (username, count, now, count, now))
+        return None
+
+    def create_session(self, username: str, hours: float) -> str:
+        token = secrets.token_urlsafe(32)
+        with self._lock:
+            self._db.execute("DELETE FROM sessions WHERE expires < ?", (time.time(),))
+            self._db.execute("INSERT INTO sessions VALUES(?,?,?)",
+                             (hashlib.sha256(token.encode()).hexdigest(), username, time.time() + hours * 3600))
+        return token
+
+    def session_user(self, token: str) -> User | None:
+        h = hashlib.sha256(token.encode()).hexdigest()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT u.username, u.role FROM sessions s JOIN users u ON u.username=s.username "
+                "WHERE s.token_hash=? AND s.expires>?", (h, time.time())).fetchone()
+        return User(*row) if row else None
+
+    def delete_session(self, token: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM sessions WHERE token_hash=?", (hashlib.sha256(token.encode()).hexdigest(),))
+
+    # audit
+    def audit(self, username: str | None, action: str, target: str | None = None, detail: dict | None = None) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO audit(at, username, action, target, detail) VALUES(?,?,?,?,?)",
+                             (time.time(), username, action, target, json.dumps(detail, ensure_ascii=False) if detail else None))
+
+    def audit_log(self, limit: int = 200) -> list[dict]:
+        with self._lock:
+            rows = self._db.execute("SELECT at, username, action, target, detail FROM audit ORDER BY id DESC LIMIT ?",
+                                    (limit,)).fetchall()
+        return [{"at": a, "username": u, "action": ac, "target": t, "detail": json.loads(d) if d else None}
+                for a, u, ac, t, d in rows]
+
+
+# ------------------------------------------------------------------ profils
+class ProfileStore:
+    """Un fichier YAML par profil : les mêmes fichiers servent à la CLI."""
+
+    def __init__(self, directory: Path):
+        self.dir = Path(directory)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
+
+    def path(self, name: str) -> Path:
+        if not _NAME_RE.match(name):
+            raise ValueError(f"nom de profil invalide : {name!r}")
+        return self.dir / f"{name}.yaml"
+
+    def names(self) -> list[str]:
+        return sorted(p.stem for p in self.dir.glob("*.yaml") if _NAME_RE.match(p.stem))
+
+    def get(self, name: str) -> Profile:
+        p = self.path(name)
+        if not p.exists():
+            raise KeyError(name)
+        return Profile.load(p)
+
+    def save(self, profile: Profile) -> None:
+        p = self.path(profile.name)
+        tmp = p.with_suffix(".tmp")
+        with self._lock:
+            tmp.write_text(profile.to_yaml(), encoding="utf-8")
+            os.replace(tmp, p)
+
+    def delete(self, name: str) -> None:
+        p = self.path(name)
+        if not p.exists():
+            raise KeyError(name)
+        p.unlink()

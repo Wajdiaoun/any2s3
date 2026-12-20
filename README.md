@@ -6,7 +6,7 @@
 
 Migrates file data (NFS, mounted SMB, local disk) to S3 storage (Scality RING / ARTESCA, MinIO, AWS…) **without data loss and with no file size limit in the tool**: part-level resume after a crash, end-to-end integrity checks, time-based bandwidth scheduling, proxy support, exportable profiles.
 
-> Version 0.1: the engine and the `nfs2s3` command. The web UI, API and advanced features are described in the [design document](docs/CONCEPTION.md) (in French). The tool's messages are in French.
+> Version 0.2: the engine, the `nfs2s3` command and the **web UI** (`nfs2s3 serve`: dashboard, job control, profile editor with connection test, drag-to-draw weekly schedule, users, encrypted secrets, audit log). Upcoming features are described in the [design document](docs/CONCEPTION.md) (in French). The tool's messages are in French.
 
 ## Guarantees
 

@@ -114,6 +114,11 @@ class Job:
         self._lock_fd: int | None = None
         self.stop_monitor = False
         self.fatal: str | None = None
+        self.user_paused = False
+        self.started_at: float | None = None
+        self.history: deque[tuple[float, float, bool]] = deque(maxlen=720)  # (horodatage, octets/s, bridé)
+        self.history_interval = 60.0
+        self.result: RunResult | None = None
 
     # ------------------------------------------------------------------ outils
     @property
@@ -171,6 +176,21 @@ class Job:
             retries=cp.retries, storage_class=self.profile.destination.storage_class,
             check_etag=cp.check_etag, pool_size=cp.workers * cp.part_concurrency)
 
+    # ------------------------------------------------------------------ pilotage
+    def current_rate(self) -> float | None:
+        return 0.0 if self.user_paused else self.schedule.rate_at()
+
+    def pause(self) -> None:
+        """Pause manuelle : les parts en cours se terminent, aucune nouvelle ne démarre."""
+        self.user_paused = True
+        self.limiter.set_rate(0.0)
+        log.info("pause demandée")
+
+    def resume(self) -> None:
+        self.user_paused = False
+        self.limiter.set_rate(self.schedule.rate_at())
+        log.info("reprise demandée")
+
     def remaining_bytes(self) -> int:
         return max(0, self.total_bytes - self.stats.progress_bytes)
 
@@ -182,6 +202,7 @@ class Job:
     def run(self, *, dry_run: bool = False, reset: bool = False, retry_failed: bool = False,
             retry_passes: int = 1, on_scan=None) -> RunResult:
         t0 = time.time()
+        self.started_at = t0
         self._acquire_lock()
         try:
             if reset and self.journal_path.exists():
@@ -192,8 +213,9 @@ class Job:
             self.journal = jrnl = J.Journal(self.journal_path)
             try:
                 self._check_target(jrnl)
-                return self._run(jrnl, dry_run=dry_run, retry_failed=retry_failed,
-                                 retry_passes=retry_passes, on_scan=on_scan, t0=t0)
+                self.result = self._run(jrnl, dry_run=dry_run, retry_failed=retry_failed,
+                                        retry_passes=retry_passes, on_scan=on_scan, t0=t0)
+                return self.result
             finally:
                 jrnl.close()
         finally:
@@ -249,7 +271,7 @@ class Job:
         cp = self.profile.copy_
         budget = MemoryBudget(parse_size(cp.memory_budget))
         uploader = Uploader(client, bucket, jrnl, self.transfer_config(), self.limiter, budget, self.stats, self.stop)
-        self.limiter.set_rate(self.schedule.rate_at())
+        self.limiter.set_rate(self.current_rate())
         self.stop_monitor = False
         monitor = threading.Thread(target=self._monitor, name="monitor", daemon=True)
         monitor.start()
@@ -319,10 +341,11 @@ class Job:
 
     def _monitor(self) -> None:
         last_sched = time.monotonic()
+        last_hist, last_bytes = time.monotonic(), self.stats.bytes_sent
         while not self.stop_monitor and not self.stop.is_set():
             now = time.monotonic()
             if now - last_sched >= 15:
-                rate = self.schedule.rate_at()
+                rate = self.current_rate()
                 if rate != self.limiter.rate:
                     from ..units import human_rate
 
@@ -330,6 +353,10 @@ class Job:
                     self.limiter.set_rate(rate)
                 last_sched = now
             self.throughput.sample(self.stats.bytes_sent, throttled=self.limiter.rate is not None)
+            if now - last_hist >= self.history_interval:
+                sent = self.stats.bytes_sent
+                self.history.append((time.time(), (sent - last_bytes) / (now - last_hist), self.limiter.rate is not None))
+                last_hist, last_bytes = now, sent
             time.sleep(1)
 
     def _check_breaker(self) -> None:
@@ -353,6 +380,7 @@ class Job:
         if result.status == "completed" and result.files_failed:
             result.status = "failed"
         result.report = str(self.write_report(jrnl, result))
+        self.result = result
         return result
 
     def write_report(self, jrnl: J.Journal, result: RunResult) -> Path:
