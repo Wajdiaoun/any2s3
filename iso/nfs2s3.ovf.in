@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Appliance nfs2s3 @VERSION@ : Rocky Linux 9 + nfs2s3 (générée par iso/build-ova.sh) -->
+<Envelope vmw:buildId="nfs2s3-@VERSION@" xmlns="http://schemas.dmtf.org/ovf/envelope/1" xmlns:cim="http://schemas.dmtf.org/wbem/wscim/1/common" xmlns:ovf="http://schemas.dmtf.org/ovf/envelope/1" xmlns:rasd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_ResourceAllocationSettingData" xmlns:vmw="http://www.vmware.com/schema/ovf" xmlns:vssd="http://schemas.dmtf.org/wbem/wscim/1/cim-schema/2/CIM_VirtualSystemSettingData" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <References>
+    <File ovf:href="@DISK_FILE@" ovf:id="file1" ovf:size="@DISK_FILE_SIZE@"/>
+  </References>
+  <DiskSection>
+    <Info>Virtual disk information</Info>
+    <Disk ovf:capacity="@DISK_CAPACITY@" ovf:capacityAllocationUnits="byte" ovf:diskId="vmdisk1" ovf:fileRef="file1" ovf:format="http://www.vmware.com/interfaces/specifications/vmdk.html#streamOptimized" ovf:populatedSize="@DISK_POPULATED@"/>
+  </DiskSection>
+  <NetworkSection>
+    <Info>The list of logical networks</Info>
+    <Network ovf:name="VM Network">
+      <Description>Réseau d'accès à l'interface web et au stockage S3</Description>
+    </Network>
+  </NetworkSection>
+  <VirtualSystem ovf:id="nfs2s3">
+    <Info>A virtual machine</Info>
+    <Name>nfs2s3</Name>
+    <OperatingSystemSection ovf:id="107" vmw:osType="centos8_64Guest">
+      <Info>The kind of installed guest operating system</Info>
+      <Description>Rocky Linux 9 (64 bits)</Description>
+    </OperatingSystemSection>
+    <VirtualHardwareSection ovf:transport="com.vmware.guestInfo">
+      <Info>Virtual hardware requirements</Info>
+      <System>
+        <vssd:ElementName>Virtual Hardware Family</vssd:ElementName>
+        <vssd:InstanceID>0</vssd:InstanceID>
+        <vssd:VirtualSystemIdentifier>nfs2s3</vssd:VirtualSystemIdentifier>
+        <vssd:VirtualSystemType>vmx-14</vssd:VirtualSystemType>
+      </System>
+      <Item>
+        <rasd:AllocationUnits>hertz * 10^6</rasd:AllocationUnits>
+        <rasd:Description>Number of Virtual CPUs</rasd:Description>
+        <rasd:ElementName>2 virtual CPU(s)</rasd:ElementName>
+        <rasd:InstanceID>1</rasd:InstanceID>
+        <rasd:ResourceType>3</rasd:ResourceType>
+        <rasd:VirtualQuantity>2</rasd:VirtualQuantity>
+      </Item>
+      <Item>
+        <rasd:AllocationUnits>byte * 2^20</rasd:AllocationUnits>
+        <rasd:Description>Memory Size</rasd:Description>
+        <rasd:ElementName>4096MB of memory</rasd:ElementName>
+        <rasd:InstanceID>2</rasd:InstanceID>
+        <rasd:ResourceType>4</rasd:ResourceType>
+        <rasd:VirtualQuantity>4096</rasd:VirtualQuantity>
+      </Item>
+      <Item>
+        <rasd:Address>0</rasd:Address>
+        <rasd:Description>SCSI Controller</rasd:Description>
+        <rasd:ElementName>SCSI controller 0</rasd:ElementName>
+        <rasd:InstanceID>3</rasd:InstanceID>
+        <rasd:ResourceSubType>VirtualSCSI</rasd:ResourceSubType>
+        <rasd:ResourceType>6</rasd:ResourceType>
+      </Item>
+      <Item>
+        <rasd:AddressOnParent>0</rasd:AddressOnParent>
+        <rasd:ElementName>Hard disk 1</rasd:ElementName>
+        <rasd:HostResource>ovf:/disk/vmdisk1</rasd:HostResource>
+        <rasd:InstanceID>4</rasd:InstanceID>
+        <rasd:Parent>3</rasd:Parent>
+        <rasd:ResourceType>17</rasd:ResourceType>
+      </Item>
+      <Item>
+        <rasd:AddressOnParent>7</rasd:AddressOnParent>
+        <rasd:AutomaticAllocation>true</rasd:AutomaticAllocation>
+        <rasd:Connection>VM Network</rasd:Connection>
+        <rasd:Description>VmxNet3 ethernet adapter on "VM Network"</rasd:Description>
+        <rasd:ElementName>Network adapter 1</rasd:ElementName>
+        <rasd:InstanceID>5</rasd:InstanceID>
+        <rasd:ResourceSubType>VmxNet3</rasd:ResourceSubType>
+        <rasd:ResourceType>10</rasd:ResourceType>
+      </Item>
+      <vmw:Config ovf:required="false" vmw:key="firmware" vmw:value="bios"/>
+      <vmw:Config ovf:required="false" vmw:key="tools.syncTimeWithHost" vmw:value="false"/>
+      <vmw:Config ovf:required="false" vmw:key="powerOpInfo.powerOffType" vmw:value="soft"/>
+      <vmw:Config ovf:required="false" vmw:key="powerOpInfo.resetType" vmw:value="soft"/>
+      <vmw:Config ovf:required="false" vmw:key="powerOpInfo.suspendType" vmw:value="soft"/>
+    </VirtualHardwareSection>
+    <ProductSection ovf:required="false">
+      <Info>Paramètres de déploiement de nfs2s3</Info>
+      <Product>nfs2s3</Product>
+      <Vendor>Wajdiaoun</Vendor>
+      <Version>@VERSION@</Version>
+      <FullVersion>@VERSION@</FullVersion>
+      <ProductUrl>https://github.com/Wajdiaoun/nfs2s3</ProductUrl>
+      <Category>Réseau (laisser l'adresse IP vide pour utiliser DHCP)</Category>
+      <Property ovf:key="nfs2s3.hostname" ovf:type="string" ovf:userConfigurable="true" ovf:value="nfs2s3">
+        <Label>Nom de la machine</Label>
+        <Description>Nom court ou complet, par exemple nfs2s3 ou nfs2s3.mondomaine.fr</Description>
+      </Property>
+      <Property ovf:key="nfs2s3.ip" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
+        <Label>Adresse IP / masque</Label>
+        <Description>Notation CIDR, par exemple 10.13.60.50/24. Vide : DHCP.</Description>
+      </Property>
+      <Property ovf:key="nfs2s3.gateway" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
+        <Label>Passerelle</Label>
+        <Description>Par exemple 10.13.60.1</Description>
+      </Property>
+      <Property ovf:key="nfs2s3.dns" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
+        <Label>Serveurs DNS</Label>
+        <Description>Séparés par des virgules, par exemple 10.13.1.10,10.13.1.11</Description>
+      </Property>
+      <Property ovf:key="nfs2s3.domain" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
+        <Label>Domaine DNS</Label>
+        <Description>Domaine de recherche, ajouté au nom de la machine s'il est court</Description>
+      </Property>
+      <Property ovf:key="nfs2s3.ntp" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
+        <Label>Serveurs NTP</Label>
+        <Description>Séparés par des espaces ou des virgules. Vide : serveurs publics Rocky Linux.</Description>
+      </Property>
+    </ProductSection>
+    <AnnotationSection>
+      <Info>A human-readable annotation</Info>
+      <Annotation>nfs2s3 @VERSION@ - migration NFS / fichiers vers S3 (https://github.com/Wajdiaoun/nfs2s3).
+Interface web : https://adresse-de-la-VM/
+Console : root / nfs2s3 (nouveau mot de passe demandé à la première connexion).
+Compte admin de l'interface : /root/nfs2s3-admin.txt</Annotation>
+    </AnnotationSection>
+  </VirtualSystem>
+</Envelope>
