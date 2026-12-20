@@ -66,6 +66,10 @@ With a remote already defined in `rclone.conf`: `-d remote:my-bucket/prefix` (wi
 - An outage can leave incomplete multipart uploads on S3: `rclone cleanup remote:bucket`.
 - For long copies, run inside `tmux` or via `systemd-run`.
 
+## Roadmap
+
+A web application (Python engine, API, web UI, multiple movers, migration certificate) is being designed: see the [design document](docs/CONCEPTION.md) (in French).
+
 ## License
 
 MIT — see [LICENSE](LICENSE).
