@@ -40,6 +40,10 @@ Releases from 0.3.0 to 0.4.0 also ship `nfs2s3-<version>-rocky9-x86_64.iso` (lat
 
 Release 0.4.0 also ships `nfs2s3-<version>-x86_64.ova` (2 vCPU, 4 GB RAM, 20 GB thin disk, PVSCSI, VMXNET3, open-vm-tools). When deploying from vCenter, the "Customize template" step asks for hostname, IP/prefix, gateway, DNS, domain and NTP (empty IP = DHCP). Same credentials as the ISO; each deployed VM gets its own certificate, admin password, SSH host keys and machine-id.
 
+## Compared with other tools
+
+rclone, MinIO `mc`, s5cmd, AWS DataSync, Datadobi DobiMigrate, Komprise: what each does better, where nfs2s3 fits, its limits and roadmap ideas, in [docs/COMPARISON.md](docs/COMPARISON.md).
+
 ## Tests
 
 ```bash

@@ -230,6 +230,10 @@ Interface : `cd web && npm ci && npm run build` (le résultat est livré dans `s
 
 Les tests couvrent notamment : `kill -9` en plein multipart puis reprise sans renvoi, `SIGINT`, double lancement, upload purgé côté S3, coupures réseau aléatoires, proxy HTTP authentifié et `no_proxy`, limite de débit, pause planifiée, fichier modifié pendant l'envoi, liens, FIFO, noms non UTF-8, objets existants, coupe-circuit, et Python 3.9 à 3.13.
 
+## Comparaison avec les autres outils
+
+rclone, MinIO `mc`, s5cmd, AWS DataSync, Datadobi DobiMigrate, Komprise : ce que chacun fait mieux, où se place nfs2s3, ses limites et les pistes d'évolution, dans [docs/COMPARAISON.md](docs/COMPARAISON.md).
+
 ## Versions
 
 Chaque évolution donne une nouvelle version, publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son RPM : on choisit sa version et on télécharge le paquet correspondant. Le détail des changements est dans le [CHANGELOG](CHANGELOG.md).
