@@ -7,6 +7,7 @@ import { ago, dur, int, limit, pct, perSec, size, speed, when } from "../format"
 
 /** Une ligne qui dit ce que fait la tâche en ce moment. */
 function nowLine(j: JobState): string {
+  if (j.outage) return `${j.outage.kind === "s3" ? "S3" : "source"} indisponible depuis ${dur(j.outage.seconds)} : reprise automatique à son retour`;
   if (j.paused) return "en pause (demandée)";
   switch (j.phase) {
     case "init":

@@ -62,6 +62,10 @@ class Interrupted(Exception):
     """Arrêt demandé : l'état est conservé pour reprendre."""
 
 
+class Requeued(Exception):
+    """Coupure de la source ou du S3 : le fichier est remis en file, sans compter d'échec."""
+
+
 class UploadLost(Exception):
     """L'upload multipart n'existe plus côté S3 (expiré ou nettoyé)."""
 
@@ -304,7 +308,8 @@ def _pread_exact(fd: int, length: int, offset: int) -> bytearray:
 
 class Uploader:
     def __init__(self, client, bucket: str, jrnl: J.Journal, cfg: TransferConfig, limiter: RateLimiter,
-                 budget: MemoryBudget, stats: Stats, stop: threading.Event, tag: str = ""):
+                 budget: MemoryBudget, stats: Stats, stop: threading.Event, tag: str = "",
+                 outage_check=None, in_outage=None):
         self.s3 = client
         self.bucket = bucket
         self.j = jrnl
@@ -315,6 +320,9 @@ class Uploader:
         self.stop = stop
         self._parts_pool = ThreadPoolExecutor(max_workers=max(1, cfg.pool_size), thread_name_prefix=f"{tag}part")
         self._started: dict[int, float] = {}
+        # outage_check(kind, exc) -> True si l'erreur vient d'une coupure générale (source ou S3)
+        self.outage_check = outage_check or (lambda kind, exc: False)
+        self.in_outage = in_outage or (lambda: False)
 
     def close(self) -> None:
         self._parts_pool.shutdown(wait=True)
@@ -331,6 +339,8 @@ class Uploader:
             except Exception as exc:  # noqa: BLE001
                 if _error_code(exc) == "NoSuchUpload":
                     raise UploadLost(describe(exc)) from exc
+                if is_retriable(exc) and self.in_outage():
+                    raise Requeued() from exc
                 if not is_retriable(exc) or attempt >= self.cfg.retries:
                     raise
                 attempt += 1
@@ -354,6 +364,12 @@ class Uploader:
             self.stats.add(files_failed=1)
             return J.FAILED
 
+        def requeue() -> str:
+            # en cours d'envoi multipart : on garde l'upload, il reprendra à la part manquante
+            self.j.set_status(row.id, J.IN_PROGRESS if self.j.get_upload(row.id) else J.PENDING, None)
+            log.debug("%s : remis en file (coupure)", name)
+            raise Requeued()
+
         try:
             status = self._upload(row, path)
             with self.stats._lock:
@@ -366,6 +382,8 @@ class Uploader:
             return status
         except Interrupted:
             raise
+        except Requeued:
+            return requeue()
         except TransferError as exc:
             return failed(str(exc))
         except UploadLost as exc:
@@ -373,11 +391,17 @@ class Uploader:
             return failed(f"upload multipart perdu côté S3, à reprendre : {exc}")
         except OSError as exc:
             if isinstance(exc, (ConnectionError, TimeoutError)):
+                if self.outage_check("s3", exc):
+                    return requeue()
                 self.stats.add(net_failures_in_a_row=1)
                 return failed(f"réseau : {describe(exc)}")
+            if self.outage_check("source", exc):
+                return requeue()
             return failed(f"lecture source : {exc.strerror or exc}")
         except Exception as exc:  # noqa: BLE001
             if is_retriable(exc):
+                if self.outage_check("s3", exc):
+                    return requeue()
                 self.stats.add(net_failures_in_a_row=1)
             return failed(describe(exc))
         finally:

@@ -1,5 +1,5 @@
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { api, HistoryPoint, PhaseSpan } from "../api";
+import { api, HistoryPoint, Outage, PhaseSpan } from "../api";
 import { STATUS, clock, dur, perSec, size, speed } from "../format";
 
 // ---------------------------------------------------------------- icônes (traits)
@@ -109,8 +109,8 @@ function niceMax(v: number): number {
 const PHASE_SHORT: Record<string, string> = { connect: "connexion", scan: "scan", prepare: "préparation", copy: "copie", finishing: "fin" };
 
 /** Débit dans le temps : aire (bleu = libre, orange = bridé), plafond en pointillés, étapes, survol. */
-export function ThroughputChart({ points, phases, height = 190, empty }: {
-  points: HistoryPoint[]; phases?: PhaseSpan[]; height?: number; empty?: string;
+export function ThroughputChart({ points, phases, outages, height = 190, empty }: {
+  points: HistoryPoint[]; phases?: PhaseSpan[]; outages?: Outage[]; height?: number; empty?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 760, H = height, L = 64, R = 10, T = 18, B = 24;
@@ -194,6 +194,20 @@ export function ThroughputChart({ points, phases, height = 190, empty }: {
             {m.show && <text x={m.x + 3} y={T - 7} fontSize="10" fill="#5B6774">{m.label}</text>}
           </g>
         ))}
+        <defs>
+          <pattern id="hatch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <rect width="6" height="6" fill="#F4F1EA" /><line x1="0" y1="0" x2="0" y2="6" stroke="#D9CBA8" strokeWidth="2" />
+          </pattern>
+        </defs>
+        {(outages || []).filter((o) => o.since <= t1 && (o.end ?? Date.now() / 1000) >= t0).map((o) => {
+          const a = x(Math.max(o.since, t0)), b = x(Math.min(o.end ?? Date.now() / 1000, t1));
+          return (
+            <g key={o.since}>
+              <rect x={a} y={T} width={Math.max(2, b - a)} height={H - T - B} fill="url(#hatch)" />
+              {b - a > 70 && <text x={a + 4} y={T + 13} fontSize="10" fill="#6B4300">coupure {o.kind === "s3" ? "S3" : "source"}</text>}
+            </g>
+          );
+        })}
         {areas.map((a, i) => <path key={i} d={a.d} fill={a.throttled ? "#F5C26B" : "#9EC5EE"} stroke={a.throttled ? "#C77700" : "#0B5CAD"} strokeWidth="1.5" strokeLinejoin="round" />)}
         {limitPath && <path d={limitPath} fill="none" stroke="#C77700" strokeWidth="1.5" strokeDasharray="5 4" />}
         {ticks.map((t, i) => (

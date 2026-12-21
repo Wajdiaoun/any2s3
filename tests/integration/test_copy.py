@@ -311,15 +311,18 @@ def test_dry_run_sends_nothing(tree, s3, bucket, make_profile, tmp_path):
     assert objects(s3, bucket) == {}
 
 
-def test_unreachable_s3_trips_circuit_breaker(tmp_path, make_profile):
+def test_unreachable_s3_stops_without_failures(tmp_path, make_profile):
+    """S3 injoignable, réglage « arrêter » : arrêt immédiat, rien n'est compté en échec."""
     from ..conftest import free_port
 
     src = tmp_path / "src"
     for i in range(60):
         write_file(src / f"f{i}.txt", 10, i)
-    p = make_profile(src, endpoint=f"http://127.0.0.1:{free_port()}", retries=0, workers=2)
+    data = make_profile(src, endpoint=f"http://127.0.0.1:{free_port()}", retries=0, workers=2).model_dump(by_alias=True)
+    data["resilience"] = {"s3_unavailable": "stop"}
     t0 = time.time()
-    res = Job(p, tmp_path / "state").run(retry_passes=0)
-    assert res.status == "failed" and "injoignable" in (res.error or "")
-    assert res.counts.get(J.PENDING, [0])[0] > 0       # arrêt avant d'avoir épuisé toute la liste
+    res = Job(Profile.model_validate(data), tmp_path / "state").run(retry_passes=0)
+    assert res.status == "interrupted" and "ne répond plus" in (res.error or ""), res.error
+    assert res.counts.get(J.PENDING, [0])[0] == 60 and res.files_failed == 0
+    assert res.outages and res.outages[0]["kind"] == "s3" and res.outages[0]["stopped"]
     assert time.time() - t0 < 60

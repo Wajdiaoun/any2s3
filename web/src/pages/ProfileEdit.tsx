@@ -12,6 +12,7 @@ const EMPTY: ProfileData = {
   copy: { workers: 8, part_concurrency: 4, part_size: "64MiB", verify: "sha256", overwrite: "if-different", rate: "", memory_budget: "1GiB" },
   schedule: { timezone: "Europe/Paris", windows: [] },
   logs: { level: "normal" },
+  resilience: { source_unavailable: "wait", s3_unavailable: "wait", check_every: "30s", max_wait: "24h", after_restart: "auto", quick_resume: true, retry_passes: 1 },
 };
 
 const sleep = (ms: number) => new Promise((r) => window.setTimeout(r, ms));
@@ -89,7 +90,8 @@ export default function ProfileEdit() {
         .then((d) => {
           // profil existant : aucune valeur par défaut injectée (un champ absent reste absent)
           const loadedP = { ...d, source: { follow_symlinks: false, ...d.source, exclude: d.source.exclude || [] }, destination: { ...d.destination },
-                 network: { ...d.network, no_proxy: d.network?.no_proxy || [] }, copy: { ...d.copy }, schedule: d.schedule, logs: { ...d.logs } };
+                 network: { ...d.network, no_proxy: d.network?.no_proxy || [] }, copy: { ...d.copy }, schedule: d.schedule, logs: { ...d.logs },
+                 resilience: { ...d.resilience } };
           setP(loadedP);
           saved.current = JSON.stringify(clean(loadedP));
           setLoaded(true);
@@ -287,6 +289,58 @@ export default function ProfileEdit() {
                 {err("logs.keep_runs")}
               </div>
             </div>
+          </section>
+          <section className="card" aria-labelledby="h-res">
+            <h2 id="h-res">6. Coupures et reprise</h2>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>
+              Pendant une coupure, rien n'est compté en échec : les fichiers en cours sont remis dans la file et la copie reprend
+              à la part près, sans renvoyer ce qui est déjà sur S3.
+            </p>
+            <div className="grid-2">
+              <div className="field"><label htmlFor="su">Si la source ne répond plus</label>
+                <select id="su" value={v("resilience.source_unavailable") || "wait"} onChange={set("resilience.source_unavailable")}>
+                  <option value="wait">Attendre son retour, puis reprendre seul</option>
+                  <option value="stop">Arrêter la tâche (reprise manuelle)</option>
+                </select>
+                <div className="hint">Serveur NFS arrêté, partage démonté, réseau coupé, montage figé.</div>
+              </div>
+              <div className="field"><label htmlFor="s3u">Si le stockage S3 ne répond plus</label>
+                <select id="s3u" value={v("resilience.s3_unavailable") || "wait"} onChange={set("resilience.s3_unavailable")}>
+                  <option value="wait">Attendre son retour, puis reprendre seul</option>
+                  <option value="stop">Arrêter la tâche (reprise manuelle)</option>
+                </select>
+                <div className="hint">Maintenance, panne, coupure réseau ou proxy.</div>
+              </div>
+              <div className="field"><label htmlFor="ce">Vérifier toutes les</label>
+                <input id="ce" value={v("resilience.check_every") || "30s"} onChange={set("resilience.check_every")} />
+                <div className="hint">Pendant une coupure, et pour surveiller la source pendant la copie. De 1s à 1h.</div>{err("resilience.check_every")}
+              </div>
+              <div className="field"><label htmlFor="mw">Attendre au plus</label>
+                <input id="mw" value={v("resilience.max_wait") || "24h"} onChange={set("resilience.max_wait")} />
+                <div className="hint">Ensuite la tâche s'arrête (reprenable). 0 : attendre sans limite.</div>{err("resilience.max_wait")}
+              </div>
+              <div className="field"><label htmlFor="ar">Après un redémarrage ou un plantage du serveur nfs2s3</label>
+                <select id="ar" value={v("resilience.after_restart") || "auto"} onChange={set("resilience.after_restart")}>
+                  <option value="auto">Reprendre automatiquement</option>
+                  <option value="manual">Attendre une reprise manuelle</option>
+                </select>
+                <div className="hint">Dans les deux cas, la copie repart de là où elle s'était arrêtée.</div>
+              </div>
+              <div className="field"><label htmlFor="rp">Nouvelles tentatives des fichiers en échec</label>
+                <input id="rp" type="number" min={0} max={10} value={v("resilience.retry_passes") || "1"} onChange={setNum("resilience.retry_passes")} />
+                <div className="hint">Passes en fin de copie sur les fichiers en échec (fichier verrouillé, erreur ponctuelle…).</div>{err("resilience.retry_passes")}
+              </div>
+            </div>
+            <label className="check" style={{ alignItems: "flex-start" }}>
+              <input type="checkbox" checked={v("resilience.quick_resume") !== "false"} onChange={(e) => setP(setIn(p, "resilience.quick_resume", e.target.checked))} style={{ marginTop: 3 }} />
+              <span>Reprise rapide
+                <span className="hint" style={{ display: "block", fontWeight: 400 }}>
+                  Après une interruption, reprendre avec la liste du dernier scan complet, sans re-parcourir toute la source (des heures
+                  sur des millions de fichiers). Les fichiers apparus entre-temps sont pris en compte au lancement complet suivant ;
+                  un fichier modifié entre-temps est détecté et recopié.
+                </span>
+              </span>
+            </label>
           </section>
           {!isNew && <div><ConfirmButton label="Supprimer ce profil" confirm={`Supprimer le profil ${name} ? Les objets déjà copiés sur S3 ne sont pas touchés.`} onConfirm={remove} /></div>}
         </div>
