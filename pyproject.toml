@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "any2s3"
-version = "0.7.0"
+version = "0.8.0"
 description = "Migration robuste de données fichier (NFS, SMB, local) vers S3 : reprise, planification, vérification d'intégrité"
 readme = "README.md"
 license = { text = "MIT" }
