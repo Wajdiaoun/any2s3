@@ -419,6 +419,14 @@ class Job:
         self.limiter.set_rate(self.schedule.rate_at())
         log.info("reprise demandée")
 
+    def apply_live(self, profile: Profile) -> None:
+        """Débit hors plages et planning modifiés pendant la copie (le reste du profil est identique)."""
+        from ..units import human_rate
+
+        self.profile = profile
+        self.set_schedule(profile.schedule)
+        log.info("débit hors plages modifié pendant la copie : %s", human_rate(parse_rate(profile.copy_.rate)))
+
     def set_schedule(self, model) -> None:
         """Remplace le planning d'une copie en cours ; appliqué tout de suite."""
         self.schedule = Schedule(model, parse_rate(self.profile.copy_.rate))

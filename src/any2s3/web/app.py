@@ -25,7 +25,7 @@ from ..core.s3client import make_client
 from ..profiles.model import Profile
 from ..scheduler import Schedule
 from ..secrets import SecretStore
-from ..units import parse_rate
+from ..units import parse_rate, rate_problem
 from .jobs import JobManager
 from .store import ROLES, ProfileStore, ServerConfig, ServerDB, User
 
@@ -201,18 +201,49 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def read_profile(name: str, user: User = Depends(viewer)):
         return get_profile(name).model_dump(by_alias=True, exclude_none=True)
 
+    def _check_rates(p: Profile, *, windows_only: bool = False) -> None:
+        """Débits saisis : « 20 » sans unité (20 octets/s) est refusé avec un message clair.
+        windows_only : planning seul (un ancien débit hors plages ne bloque pas son enregistrement)."""
+        problems = []
+        if not windows_only and p.copy_.rate is not None and (msg := rate_problem(p.copy_.rate)):
+            problems.append({"loc": "copy.rate", "msg": msg})
+        for i, w in enumerate(p.schedule.windows):
+            if (msg := rate_problem(w.rate)):
+                problems.append({"loc": f"schedule.windows.{i}.rate", "msg": msg})
+        if problems:
+            raise HTTPException(422, problems)
+
+    def _live_only(old: Profile, new: Profile) -> bool:
+        """Seuls le débit et le planning diffèrent : modifiable pendant la copie, appliqué tout de suite."""
+        def strip(p: Profile) -> dict:
+            d = p.model_dump(by_alias=True)
+            d["copy"].pop("rate", None)
+            d.pop("schedule", None)
+            return d
+        return strip(old) == strip(new)
+
     @app.put("/api/profiles/{name}")
     def write_profile(name: str, body: dict, user: User = Depends(operator)):
         try:
             p = Profile.model_validate({**body, "name": name})
         except ValidationError as exc:
             raise HTTPException(422, _validation_detail(exc))
+        _check_rates(p)
+        applied = False
         if jobs.running(name):
-            raise HTTPException(409, "la tâche de ce profil tourne : l'arrêter avant de modifier le profil")
+            try:
+                live = _live_only(profiles.get(name), p)
+            except Exception:  # noqa: BLE001
+                live = False
+            if not live:
+                raise HTTPException(409, "la tâche de ce profil tourne : pendant la copie, seuls le débit et le "
+                                         "planning peuvent changer (appliqués tout de suite) ; l'arrêter pour "
+                                         "modifier le reste du profil")
+            applied = jobs.apply_live(name, p)
         existed = name in profiles.names()
         profiles.save(p)
         db.audit(user.username, "profile_update" if existed else "profile_create", name)
-        return p.model_dump(by_alias=True, exclude_none=True)
+        return {**p.model_dump(by_alias=True, exclude_none=True), "applied_to_running_job": applied}
 
     @app.put("/api/profiles/{name}/schedule")
     def write_schedule(name: str, body: dict, user: User = Depends(operator)):
@@ -222,6 +253,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             p = Profile.model_validate({**p.model_dump(by_alias=True, exclude_none=True), "schedule": body})
         except ValidationError as exc:
             raise HTTPException(422, _validation_detail(exc))
+        _check_rates(p, windows_only=True)
         profiles.save(p)
         applied = jobs.set_schedule(name, p.schedule)
         db.audit(user.username, "schedule_update", f"{name} ({len(p.schedule.windows)} plage(s))")

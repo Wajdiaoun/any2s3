@@ -238,7 +238,7 @@ copy:
   memory_budget: 1GiB
   verify: sha256                  # none | size | sha256 | download
   overwrite: if-different         # never | if-different | always
-  rate: 200MB/s                   # débit hors plages (illimité par défaut)
+  rate: 200MB/s                   # débit hors plages (illimité par défaut) ; 200Mo/s accepté ; toujours avec l'unité
   preserve_metadata: true         # dates de création et d'accès, uid, gid, mode en métadonnées
 logs:
   level: files                    # errors | normal | files (une ligne par fichier) | debug

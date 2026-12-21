@@ -2,7 +2,7 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
-## [0.8.0] - 2026-12-21
+## [0.8.0] - 2026-12-22
 
 ### Ajouté
 - **Source S3 : copie d'un bucket vers un autre**, sur le même stockage ou d'un fournisseur à un autre (AWS, Scality, MinIO, Ceph, NetApp StorageGRID, Dell ECS…). Interface : « Type de source › Stockage S3 » ; profil : `source.type: s3` et `source.s3` (adresse, bucket, préfixe, identifiants, région, CA).
@@ -16,7 +16,10 @@ Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/
 - Tableau de bord et suivi : libellé `s3://bucket/préfixe (adresse)` pour une source S3, « objets » et « dossiers » pendant la liste du bucket.
 
 ### Corrigé
-- **Planning modifié pendant une copie : interface ralentie, jusqu'à ne plus répondre (504 via nginx).** Avec des plages horaires, l'heure de fin était recalculée minute par minute sur 60 jours à chaque rafraîchissement de l'écran (environ 0,1 s de calcul à chaque fois, beaucoup plus sur une petite VM chargée par la copie). Elle est maintenant calculée segment par segment du planning : même résultat, environ 5000 fois plus rapide.
+- **Interface figée (504 derrière nginx) après un changement de planning, une pause ou une reprise pendant une copie à faible débit.** Cas réel : « 20 » saisi sans unité dans le débit, soit 20 octets/s. Les fils d'envoi tournaient en boucle dans le limiteur de débit en gardant son verrou : le processeur était saturé (surtout sur une VM à 1 vCPU), et planning, pause et reprise attendaient ce verrou indéfiniment. Le limiteur attend maintenant d'avoir de quoi envoyer chaque morceau, en dormant, sans bloquer les changements de débit ; un envoi commencé avant une pause se termine au dernier débit.
+- **Débit sans unité refusé** dans l'interface et l'API (« 20 » = 20 octets/s : « unité oubliée ? ») ; **unités françaises acceptées** : 20Mo/s, 500Ko/s, 1,5Go/s, 64Mio. Un profil existant qui contient un tel débit reste lisible et utilisable, et son planning peut toujours être enregistré.
+- **Débit hors plages modifiable pendant la copie** depuis la page du profil, appliqué tout de suite (comme le planning) ; les autres réglages restent bloqués pendant la copie, avec un message qui le dit.
+- Heure de fin d'un planning à plages : calculée segment par segment au lieu de minute par minute sur 60 jours à chaque rafraîchissement de l'écran (même résultat, environ 5000 fois plus rapide).
 - Diagnostic d'un service figé : `systemctl kill -s USR2 any2s3` (ou `USR1`) écrit dans le journal la pile de chaque fil, sans arrêter le service (voir « Dépannage » dans le README).
 - Source S3 : pendant une coupure déjà constatée, un objet en cours de lecture retourne immédiatement dans la file au lieu d'épuiser ses essais.
 

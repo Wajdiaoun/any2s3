@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-_SIZE_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([KMGTP]?)(i?)(B?)\s*$", re.IGNORECASE)
+_SIZE_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([KMGTP]?)(i?)([BO]?)\s*$", re.IGNORECASE)
 _DURATION_RE = re.compile(r"(\d+(?:\.\d+)?)\s*([smhdw])", re.IGNORECASE)
 
 _POWERS = {"": 0, "K": 1, "M": 2, "G": 3, "T": 4, "P": 5}
@@ -12,7 +12,8 @@ _DURATION_UNITS = {"s": 1, "m": 60, "h": 3600, "d": 86400, "w": 604800}
 
 
 def parse_size(value: int | str) -> int:
-    """'64MiB' -> 67108864, '20MB' -> 20000000, '1.5G' -> 1610612736 (sans « B », binaire)."""
+    """'64MiB' -> 67108864, '20MB' -> 20000000, '1.5G' -> 1610612736 (sans « B », binaire).
+    Unités françaises acceptées : '20Mo' = 20MB, '64Mio' = 64MiB, '500Ko', '1,5Go'."""
     if isinstance(value, bool):
         raise ValueError(f"taille invalide : {value!r}")
     if isinstance(value, int):
@@ -21,8 +22,9 @@ def parse_size(value: int | str) -> int:
         return value
     m = _SIZE_RE.match(str(value))
     if not m:
-        raise ValueError(f"taille invalide : {value!r} (exemples : 64MiB, 20MB, 1G)")
+        raise ValueError(f"taille invalide : {value!r} (exemples : 64MiB, 20MB, 20Mo, 1G)")
     number, prefix, binary, byte = m.groups()
+    number = number.replace(",", ".")
     prefix = prefix.upper()
     # « 20MB » = décimal ; « 20MiB » ou « 20M » = binaire (habitude des admins)
     base = 1000 if (byte and not binary) else 1024
@@ -36,7 +38,7 @@ def parse_rate(value: int | str | None) -> float | None:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     text = str(value).strip().lower()
-    if text in ("unlimited", "illimite", "illimité", "off", "none", ""):
+    if text in ("unlimited", "illimite", "illimité", "off", "none", "", "max"):
         return None
     if text in ("pause", "0"):
         return 0.0
@@ -90,3 +92,16 @@ def human_duration(seconds: float) -> str:
     if h:
         return f"{h}h{m:02d}m{s:02d}s"
     return f"{m}m{s:02d}s"
+
+
+#: débit minimal accepté à la saisie : en dessous, c'est presque toujours une unité oubliée (« 20 » = 20 o/s)
+MIN_RATE = 1024.0
+
+
+def rate_problem(value) -> str | None:
+    """Message si un débit saisi est absurdement faible (et sans doute une unité oubliée), sinon None."""
+    rate = parse_rate(value)
+    if rate is None or rate == 0 or rate >= MIN_RATE:
+        return None
+    return (f"« {value} » = {rate:g} octet(s) par seconde : beaucoup trop lent (unité oubliée ?). "
+            "Écrire par exemple 20MB/s, 20Mo/s ou 500KB/s ; vide = illimité, pause = arrêt")

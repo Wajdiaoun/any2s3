@@ -43,14 +43,18 @@ class RateLimiter:
             self._stopped = True
             self._cond.notify_all()
 
-    def _capacity(self) -> float:
+    def _capacity(self, rate: float | None = None) -> float:
         # au moins 64 Kio pour ne pas fragmenter les petites lectures
-        return max(64 * 1024.0, (self._rate or 0) * self._burst_seconds)
+        rate = self._rate if rate is None else rate
+        return max(64 * 1024.0, (rate or 0) * self._burst_seconds)
 
-    def _refill(self) -> None:
+    def _refill(self, rate: float | None = None) -> None:
+        """Ajoute les jetons gagnés depuis la dernière fois, au débit `rate` (par défaut le débit courant ;
+        pendant une pause, les envois déjà commencés continuent au dernier débit non nul)."""
         now = time.monotonic()
-        if self._rate:
-            self._tokens = min(self._capacity(), self._tokens + (now - self._last) * self._rate)
+        rate = self._rate if rate is None else rate
+        if rate:
+            self._tokens = min(self._capacity(rate), self._tokens + (now - self._last) * rate)
         self._last = now
 
     def wait_not_paused(self, stop: threading.Event | None = None) -> bool:
@@ -78,14 +82,17 @@ class RateLimiter:
                 if not rate:  # illimité
                     return
                 last_rate = rate
-                self._refill()
-                take = min(remaining, self._tokens)
-                if take > 0:
-                    self._tokens -= take
-                    remaining -= take
+                self._refill(rate)
+                # attendre d'avoir de quoi envoyer tout le morceau : jamais de boucle sur des miettes de
+                # jetons (à très faible débit, elle occupait le processeur et gardait ce verrou, ce qui
+                # bloquait la pause, la reprise et tout changement de débit)
+                need = min(remaining, self._capacity(rate))
+                if self._tokens >= need:
+                    self._tokens -= need
+                    remaining -= need
                     continue
-                need = min(remaining, self._capacity())
-                self._cond.wait(max(0.001, (need - self._tokens) / rate))
+                # en attente, le verrou est libéré : set_rate() peut changer le débit et réveiller
+                self._cond.wait(min(5.0, max(0.001, (need - self._tokens) / rate)))
 
 
 class MemoryBudget:

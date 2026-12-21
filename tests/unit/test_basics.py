@@ -351,3 +351,57 @@ def test_eta_by_segments_matches_minute_simulation_and_is_fast():
     for _ in range(200):
         sched.eta(10**15, 5e7)        # aucune fin dans les 60 jours : le pire cas
     assert (_t.perf_counter() - t0) / 200 < 0.005
+
+
+def test_rate_limiter_low_rate_never_blocks_changes():
+    """Débit très faible (« 20 » saisi sans unité = 20 o/s) : un envoi en attente ne doit ni occuper le
+    processeur ni garder le verrou ; pause, reprise et changement de débit répondent tout de suite."""
+    import threading
+    import time as _t
+
+    from any2s3.core.ratelimit import RateLimiter
+
+    lim = RateLimiter(20.0)
+    lim.consume(1)
+    done = threading.Event()
+    threads = [threading.Thread(target=lambda: (lim.consume(15_000), done.set()), daemon=True) for _ in range(4)]
+    for th in threads:
+        th.start()
+    _t.sleep(0.5)
+    cpu0, t0 = _t.process_time(), _t.monotonic()
+    _t.sleep(1.0)
+    assert _t.process_time() - cpu0 < 0.2, "les envois en attente occupent le processeur"
+    for change in (0.0, 30.0, None):          # pause, autre débit, illimité
+        t1 = _t.monotonic()
+        lim.set_rate(change)
+        assert _t.monotonic() - t1 < 0.2, f"set_rate({change}) bloqué"
+    assert done.wait(2), "les envois en attente ne sont pas repartis en illimité"
+    assert _t.monotonic() - t0 < 5
+
+
+def test_rate_limiter_accuracy_and_pause_in_flight():
+    import threading
+    import time as _t
+
+    from any2s3.core.ratelimit import RateLimiter
+
+    lim = RateLimiter(2_000_000.0)
+    lim.consume(1_000_000)                    # vide la réserve de départ
+    t0 = _t.monotonic()
+    ths = [threading.Thread(target=lim.consume, args=(1_000_000,)) for _ in range(4)]
+    for th in ths:
+        th.start()
+    for th in ths:
+        th.join()
+    assert 1.6 < _t.monotonic() - t0 < 2.6   # 4 Mo à 2 Mo/s, tous fils confondus
+
+    # pause pendant un envoi : il se termine au dernier débit, il ne reste pas bloqué
+    res: dict = {}
+    th = threading.Thread(target=lambda: res.setdefault("t", (lim.consume(1_000_000), _t.monotonic())[1]))
+    t1 = _t.monotonic()
+    th.start()
+    _t.sleep(0.2)
+    lim.set_rate(0.0)
+    th.join(3)
+    assert not th.is_alive() and res["t"] - t1 < 1.0
+    assert lim.paused

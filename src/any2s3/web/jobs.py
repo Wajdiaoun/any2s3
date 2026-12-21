@@ -225,6 +225,14 @@ class JobManager:
     def resume(self, name: str) -> None:
         self._require_running(name).resume()
 
+    def apply_live(self, name: str, profile: Profile) -> bool:
+        """Nouveau débit et nouveau planning appliqués à la copie en cours ; True si elle tourne."""
+        job = self._jobs.get(name)
+        if job is None or not self.running(name):
+            return False
+        job.apply_live(profile)
+        return True
+
     def set_schedule(self, name: str, model) -> bool:
         """Applique un planning à la tâche si elle tourne ; renvoie True si c'est le cas."""
         job = self._jobs.get(name)

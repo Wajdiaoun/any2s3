@@ -121,7 +121,8 @@ export default function Planning() {
       toast(r.applied_to_running_job ? "Planning enregistré et appliqué tout de suite à la copie en cours" : "Planning enregistré");
     } catch (e) {
       const ae = e as ApiError;
-      toast(ae.details?.length ? "Une plage est invalide : vérifiez les heures (HH:MM) et le débit" : ae.message, true);
+      const rate = ae.details?.find((d) => d.loc.endsWith(".rate"));
+      toast(rate ? rate.msg : ae.details?.length ? "Une plage est invalide : vérifiez les heures (HH:MM) et le débit" : ae.message, true);
     }
   };
 

@@ -130,10 +130,10 @@ export default function ProfileEdit() {
     if (!target) { setErrors({ name: "Nom requis" }); return false; }
     setSaving(true);
     try {
-      await api.put(`/api/profiles/${encodeURIComponent(target)}`, clean({ ...p, name: target }));
+      const r = await api.put<{ applied_to_running_job?: boolean }>(`/api/profiles/${encodeURIComponent(target)}`, clean({ ...p, name: target }));
       setErrors({});
       saved.current = JSON.stringify(clean(p));
-      toast("Profil enregistré");
+      toast(r?.applied_to_running_job ? "Profil enregistré : nouveau débit appliqué tout de suite à la copie en cours" : "Profil enregistré");
       if (isNew) nav(`/profiles/${target}/edit`, { replace: true });
       return true;
     } catch (e) {
@@ -304,7 +304,7 @@ export default function ProfileEdit() {
               <div className="field"><label htmlFor="ow">Objet déjà présent</label>
                 <select id="ow" value={v("copy.overwrite") || "if-different"} onChange={set("copy.overwrite")}><option value="if-different">Remplacer s'il diffère</option><option value="never">Ne jamais remplacer</option><option value="always">Toujours remplacer</option></select>
               </div>
-              <div className="field"><label htmlFor="rt">Débit hors plages</label><input id="rt" value={v("copy.rate")} onChange={set("copy.rate")} placeholder="illimité" /><div className="hint">Ex. 200MB/s ; vide : illimité.</div>{err("copy.rate")}</div>
+              <div className="field"><label htmlFor="rt">Débit hors plages</label><input id="rt" value={v("copy.rate")} onChange={set("copy.rate")} placeholder="illimité" /><div className="hint">Ex. 200MB/s ou 200Mo/s (toujours avec l'unité) ; vide : illimité. Modifiable pendant la copie.</div>{err("copy.rate")}</div>
               <div className="field"><label htmlFor="mb">Budget mémoire</label><input id="mb" value={v("copy.memory_budget")} onChange={set("copy.memory_budget")} />{err("copy.memory_budget")}</div>
             </div>
             {err("copy")}
