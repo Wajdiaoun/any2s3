@@ -151,6 +151,18 @@ Reprise rapide : après une interruption (arrêt, coupure, redémarrage), la tâ
 
 Le réglage serveur `resume_on_start: false` (`/etc/any2s3/server.yaml`) désactive toute reprise automatique au démarrage, quels que soient les profils.
 
+## Dépannage : interface qui ne répond plus
+
+Si l'interface ne répond plus (504 derrière nginx) alors que le service tourne, ces commandes écrivent dans le journal ce que fait chaque fil du programme à cet instant, sans l'arrêter :
+
+```bash
+sudo systemctl kill -s USR2 any2s3     # pile de chaque fil, avec son nom (tâche, envoi, interface…)
+sudo systemctl kill -s USR1 any2s3     # même chose, même si Python lui-même est bloqué
+journalctl -u any2s3 --since "-5 min" --no-pager
+```
+
+Joindre ce résultat à un signalement permet de voir exactement où le service est bloqué. `sudo systemctl restart any2s3` relance ensuite le service ; les copies reprennent là où elles en étaient.
+
 ## Interface web
 
 `any2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien).

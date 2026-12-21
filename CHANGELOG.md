@@ -17,6 +17,7 @@ Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/
 
 ### Corrigé
 - **Planning modifié pendant une copie : interface ralentie, jusqu'à ne plus répondre (504 via nginx).** Avec des plages horaires, l'heure de fin était recalculée minute par minute sur 60 jours à chaque rafraîchissement de l'écran (environ 0,1 s de calcul à chaque fois, beaucoup plus sur une petite VM chargée par la copie). Elle est maintenant calculée segment par segment du planning : même résultat, environ 5000 fois plus rapide.
+- Diagnostic d'un service figé : `systemctl kill -s USR2 any2s3` (ou `USR1`) écrit dans le journal la pile de chaque fil, sans arrêter le service (voir « Dépannage » dans le README).
 - Source S3 : pendant une coupure déjà constatée, un objet en cours de lecture retourne immédiatement dans la file au lieu d'épuiser ses essais.
 
 ### Changé

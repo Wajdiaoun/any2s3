@@ -436,6 +436,28 @@ def cmd_secret(args) -> int:
     return EXIT_USAGE
 
 
+def _diagnostics_on_signal() -> None:
+    """Service figé : « systemctl kill -s USR1 any2s3 » écrit dans le journal ce que fait chaque fil
+    (même si Python ne répond plus), et USR2 la même chose avec le nom de chaque fil."""
+    import faulthandler
+    import traceback
+
+    try:
+        faulthandler.register(signal.SIGUSR1, file=sys.stderr, all_threads=True)
+    except (AttributeError, ValueError, RuntimeError):   # pas de signaux (Windows) ou pas dans le fil principal
+        return
+
+    def named(_sig, _frame):
+        names = {t.ident: t.name for t in threading.enumerate()}
+        out = [f"any2s3 {__version__} : {len(names)} fil(s)"]
+        for ident, frame in sys._current_frames().items():
+            out.append(f"--- fil {names.get(ident, ident)}")
+            out.extend(line.rstrip() for line in traceback.format_stack(frame))
+        print("\n".join(out), file=sys.stderr, flush=True)
+
+    signal.signal(signal.SIGUSR2, named)
+
+
 def cmd_serve(args) -> int:
     try:
         import uvicorn
@@ -453,6 +475,7 @@ def cmd_serve(args) -> int:
 
     logging.getLogger().handlers[0].setLevel(logging.INFO)
     logging.getLogger().handlers[0].addFilter(NoFileEvents())
+    _diagnostics_on_signal()
     app = create_app(args.state_dir, cfg)
     if not app.state.db.users():
         print("aucun utilisateur : créer un administrateur avec « any2s3 user add <nom> --role admin »", file=sys.stderr)
