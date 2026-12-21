@@ -334,6 +334,16 @@ export default function ProfileEdit() {
                 <div className="hint">Journaux et rapports des lancements plus anciens supprimés. L'heure de copie de chaque fichier reste toujours consultable.</div>
                 {err("logs.keep_runs")}
               </div>
+              <div className="field"><label htmlFor="lms">Taille d'un fichier de journal</label>
+                <input id="lms" value={v("logs.max_size")} onChange={set("logs.max_size")} placeholder="50MiB" />
+                <div className="hint">Au-delà, il est compressé (environ 10 fois plus petit) et un nouveau commence.</div>
+                {err("logs.max_size")}
+              </div>
+              <div className="field"><label htmlFor="lmf">Fichiers de journal gardés par lancement</label>
+                <input id="lmf" type="number" min={1} max={1000} value={v("logs.max_files") || "10"} onChange={setNum("logs.max_files")} />
+                <div className="hint">Grosses copies au niveau « Détaillé » : environ 150 octets par fichier copié. L'historique des incidents de chaque fichier (onglet Fichiers, fiche du fichier) est gardé à part, sans limite.</div>
+                {err("logs.max_files")}
+              </div>
             </div>
           </section>
           <section className="card" aria-labelledby="h-res">

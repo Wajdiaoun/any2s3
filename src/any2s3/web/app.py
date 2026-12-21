@@ -431,13 +431,48 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             raise HTTPException(404, "journal introuvable")
 
         def stream():
-            for f in files:
-                with open(f, "rb") as fh:
+            import gzip
+
+            for f in files:   # fichiers compressés décompressés à la volée : un seul journal, dans l'ordre
+                with (gzip.open(f, "rb") if f.name.endswith(".gz") else open(f, "rb")) as fh:
                     while chunk := fh.read(1024 * 1024):
                         yield chunk
 
         return StreamingResponse(stream(), media_type="text/plain; charset=utf-8",
                                  headers={"Content-Disposition": f'attachment; filename="{name}-{run}.log"'})
+
+    @app.get("/api/jobs/{name}/log/search")
+    def job_log_search(name: str, q: str = "", level: Literal["", "debug", "info", "warning", "error"] = "",
+                       since: str = "", until: str = "", limit: int = 500, user: User = Depends(viewer)):
+        """Recherche dans tous les lancements gardés (fichiers compressés compris), plus récents d'abord."""
+        get_profile(name)
+        return jobs.search_logs(name, search=q[:200], level=level, since=since[:19], until=until[:19],
+                                limit=max(1, min(limit, 5000)))
+
+    @app.get("/api/jobs/{name}/log/search.txt")
+    def job_log_search_export(name: str, q: str = "", level: Literal["", "debug", "info", "warning", "error"] = "",
+                              since: str = "", until: str = "", user: User = Depends(viewer)):
+        """Toutes les lignes trouvées, dans l'ordre chronologique, préfixées par le lancement."""
+        get_profile(name)
+        lines = jobs.iter_search(name, search=q[:200], level=level, since=since[:19], until=until[:19])
+        return StreamingResponse((line.encode("utf-8") for line in lines), media_type="text/plain; charset=utf-8",
+                                 headers={"Content-Disposition": f'attachment; filename="{name}-recherche.log"'})
+
+    @app.get("/api/jobs/{name}/files/{file_id}")
+    def job_file(name: str, file_id: int, user: User = Depends(viewer)):
+        d = jobs.file_detail(get_profile(name), file_id)
+        if d is None:
+            raise HTTPException(404, "fichier inconnu dans le suivi de cette tâche")
+        return d
+
+    @app.post("/api/jobs/{name}/files/{file_id}/check")
+    def job_file_check(name: str, file_id: int, user: User = Depends(operator)):
+        p = get_profile(name)
+        if jobs.file_detail(p, file_id) is None:
+            raise HTTPException(404, "fichier inconnu dans le suivi de cette tâche")
+        res = jobs.check_file(p, file_id)
+        db.audit(user.username, "file_check", name, {"file_id": file_id, "ok": res["ok"]})
+        return res
 
     @app.post("/api/jobs/{name}/files/{file_id}/retry")
     def job_retry_file(name: str, file_id: int, user: User = Depends(operator)):

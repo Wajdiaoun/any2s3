@@ -379,3 +379,69 @@ def test_s3_source_from_ui(live_server, s3):
         pw.expect(page.get_by_role("row", name="depuis-s3")).to_contain_text(f"s3://{source_bucket}/data/")
         assert not errors, errors
         browser.close()
+
+
+def test_failed_file_sheet_and_log_search(live_server, monkeypatch):
+    """Fichier illisible : fiche avec historique et explication, test de lecture, recherche dans tous les
+    lancements."""
+    import errno
+
+    from any2s3.core import sources as S
+
+    base, src, endpoint, bucket = live_server
+    bad = src / "docs" / "secret.pdf"
+    write_file(bad, 4000, 3)
+    real_open = os.open
+
+    def fake_open(p, flags, *a, **kw):
+        if os.fsdecode(p) == str(bad):
+            raise PermissionError(errno.EACCES, "Permission denied", str(bad))
+        return real_open(p, flags, *a, **kw)
+
+    monkeypatch.setattr(S.os, "open", fake_open)
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
+        page.goto(base)
+        page.get_by_label("Utilisateur").fill("alice")
+        page.get_by_label("Mot de passe").fill(PWD)
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+        body = {"source": {"path": str(src)},
+                "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "fiche/", "credentials": "env"},
+                "copy": {"part_size": "5MiB", "multipart_threshold": "8MiB", "memory_budget": "64MiB"},
+                "logs": {"level": "files"}}
+        assert page.request.put(f"{base}/api/profiles/fiche", data=body, headers={"X-Requested-With": "any2s3"}).ok
+        page.goto(f"{base}/jobs/fiche")
+        page.get_by_role("button", name="Lancer").click()
+        pw.expect(page.locator(".status").first).to_have_text("Échecs", timeout=60000)   # terminée, 1 fichier en échec
+
+        page.get_by_role("tab", name="Fichiers").click()
+        page.get_by_role("button", name="En échec").click()
+        page.get_by_role("button", name="docs/secret.pdf").click()
+        dialog = page.get_by_role("dialog", name="Fiche du fichier")
+        pw.expect(dialog).to_contain_text("Lecture refusée au compte du service")
+        pw.expect(dialog).to_contain_text("setfacl -m u:")
+        pw.expect(dialog.get_by_role("row").filter(has_text="EACCES").first).to_contain_text("Échec")
+        dialog.get_by_role("button", name="Tester la lecture").click()
+        pw.expect(dialog).to_contain_text("Test de lecture en échec")
+        pw.expect(dialog.locator("ul.probe li.fail")).to_contain_text("Ouverture en lecture")
+        shot(page, "14-fiche-fichier")
+        page.keyboard.press("Escape")
+        pw.expect(dialog).to_have_count(0)
+
+        page.get_by_role("tab", name="Journal d'activité").click()
+        page.get_by_label("Lancement").select_option("*")
+        page.get_by_label("Rechercher dans le journal").fill("secret.pdf")
+        pw.expect(page.locator(".logview")).not_to_contain_text("copié : docs/f1")   # filtre appliqué
+        pw.expect(page.locator(".logview > div")).to_have_count(2)            # 2 échecs : copie, puis nouvelle passe
+        pw.expect(page.locator(".logview")).to_contain_text("docs/secret.pdf : lecture source : Permission denied")
+        pw.expect(page.get_by_role("link", name="Exporter le résultat")).to_be_visible()
+        export = page.request.get(f"{base}/api/jobs/fiche/log/search.txt?q=secret.pdf").text()
+        assert export.count("Permission denied") == 2, export
+        shot(page, "15-recherche-journaux")
+        assert not errors, errors
+        browser.close()

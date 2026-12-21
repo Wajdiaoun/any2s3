@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, ApiError, FileRow, JobState, LogResult, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
+import { api, ApiError, FileCheck, FileDetail, FileRow, JobState, LogResult, LogSearch, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
 import { can, useMe } from "../App";
 import { Bar, fmtCounts, Icon, Modal, Status, Tabs, ThroughputChart, usePoll, useToast } from "../components/ui";
 import { ago, clock, dateTime, dur, FILE_STATUS, int, limit, LOG_LEVELS, pct, perSec, size, sourceLabel, speed, STATUS, when } from "../format";
@@ -427,6 +427,7 @@ function FilesTab({ name, running, op }: { name: string; running: boolean; op: b
   const [rows, setRows] = useState<FileRow[]>([]);
   const [more, setMore] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [sheet, setSheet] = useState<number | null>(null);
   const PAGE = 100;
 
   useEffect(() => { const t = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(t); }, [q]);
@@ -485,7 +486,10 @@ function FilesTab({ name, running, op }: { name: string; running: boolean; op: b
                 const s = FILE_STATUS[f.status] || { label: f.status, tone: "gray" };
                 return (
                   <tr key={f.id}>
-                    <th scope="row" className="mono" style={{ wordBreak: "break-all" }}>{f.path}{f.error && <div style={{ fontFamily: "inherit", color: "var(--bad-ink)", marginTop: 3 }}>{f.error}</div>}</th>
+                    <th scope="row" className="mono" style={{ wordBreak: "break-all" }}>
+                      <button className="link-btn mono file-link" title="Fiche du fichier : historique, diagnostic, test de lecture" onClick={() => setSheet(f.id)}>{f.path}</button>
+                      {f.error && <div style={{ fontFamily: "inherit", color: "var(--bad-ink)", marginTop: 3 }}>{f.error}</div>}
+                    </th>
                     <td style={{ whiteSpace: "nowrap" }}>{size(f.size)}</td>
                     <td style={{ whiteSpace: "nowrap", fontSize: 13 }}>{dateTime(f.mtime)}</td>
                     <td style={{ whiteSpace: "nowrap", fontSize: 13 }}>{f.finished ? dateTime(f.finished) : "—"}</td>
@@ -500,7 +504,103 @@ function FilesTab({ name, running, op }: { name: string; running: boolean; op: b
         </div>
       )}
       {more && <div style={{ padding: 14, textAlign: "center" }}><button className="btn small" disabled={loading} onClick={() => load(rows.length)}>Afficher {PAGE} de plus</button></div>}
+      {sheet !== null && <FileSheet name={name} id={sheet} running={running} op={op} onClose={() => setSheet(null)} onChanged={() => load(0)} />}
     </section>
+  );
+}
+
+const EVENT_LABEL: Record<string, string> = {
+  failed: "Échec", retry: "Nouvel essai", requeued: "Remis en file (coupure)", ok: "Copié", check: "Test de lecture",
+};
+const STEP_LABEL: Record<string, string> = {
+  start: "préparation", wait: "attente", compare: "comparaison", hash: "empreinte", read: "lecture", send: "envoi",
+  assemble: "assemblage", verify: "vérification",
+};
+
+function FileSheet({ name, id, running, op, onClose, onChanged }: { name: string; id: number; running: boolean; op: boolean; onClose: () => void; onChanged: () => void }) {
+  const toast = useToast();
+  const [d, setD] = useState<FileDetail | null>(null);
+  const [check, setCheck] = useState<FileCheck | null>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () => api.get<FileDetail>(`/api/jobs/${enc(name)}/files/${id}`).then(setD).catch((e) => toast((e as Error).message, true));
+  useEffect(() => { load(); }, [name, id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const test = async () => {
+    setBusy(true);
+    try {
+      setCheck(await api.post<FileCheck>(`/api/jobs/${enc(name)}/files/${id}/check`));
+      load();
+    } catch (e) { toast((e as Error).message, true); } finally { setBusy(false); }
+  };
+  const retry = async () => {
+    try {
+      await api.post(`/api/jobs/${enc(name)}/files/${id}/retry`);
+      toast("Fichier remis dans la file : il sera copié au prochain lancement");
+      onChanged(); load();
+    } catch (e) { toast((e as Error).message, true); }
+  };
+  const f = d?.file;
+  const st = f ? FILE_STATUS[f.status] || { label: f.status, tone: "gray" } : null;
+  const diag = check && !check.ok ? check.diagnosis : d?.diagnosis;
+  return (
+    <Modal wide title="Fiche du fichier" onClose={onClose} footer={<>
+      {op && <button className="btn" disabled={busy || !d} onClick={test}>{busy ? "Test en cours…" : f?.source_type === "s3" ? "Tester la lecture de l'objet" : "Tester la lecture"}</button>}
+      {op && f?.status === "failed" && !running && <button className="btn" onClick={retry}>Relancer ce fichier</button>}
+      <button className="btn primary" onClick={onClose}>Fermer</button>
+    </>}>
+      {!f ? <div className="muted">Chargement…</div> : (
+        <>
+          <div className="mono" style={{ wordBreak: "break-all", fontWeight: 600 }}>{f.source_path}</div>
+          <div style={{ margin: "6px 0 14px" }}>{st && <span className={`status s-${st.tone}`}><i />{st.label}</span>}{f.error && <span style={{ color: "var(--bad-ink)", marginLeft: 8, fontSize: 13 }}>{f.error}</span>}</div>
+          {diag && (
+            <div className="banner warn" role="note" style={{ marginBottom: 14, display: "block" }}>
+              <strong>{diag.title}</strong>
+              <div style={{ marginTop: 4, fontSize: 13 }}>{diag.advice}</div>
+            </div>
+          )}
+          {check && (
+            <section aria-label="Test de lecture" style={{ marginBottom: 14 }}>
+              <h3 style={{ fontSize: 14, margin: "0 0 6px" }}>Test de lecture {check.ok ? "réussi" : "en échec"}{check.changed ? " · le fichier a changé depuis le scan" : ""}</h3>
+              <ul className="probe">
+                {check.steps.map((s, i) => (
+                  <li key={i} className={s.ok ? "ok" : "fail"}><Icon name={s.ok ? "check" : "x"} />
+                    <div><strong>{s.label}</strong>{s.code && <span className="mono muted"> {s.code}</span>}<div className="muted">{s.detail}</div></div></li>
+                ))}
+              </ul>
+            </section>
+          )}
+          <dl className="grid-2 facts">
+            <div><dt>Taille</dt><dd>{size(f.size)}</dd></div>
+            <div><dt>Modifié le (source, au scan)</dt><dd>{dateTime(f.mtime)}</dd></div>
+            {f.source_type === "files" && <div><dt>Propriétaire · groupe (au scan)</dt><dd className="mono">{f.uid ?? "?"} · {f.gid ?? "?"}</dd></div>}
+            {f.source_type === "files" && <div><dt>Droits (au scan)</dt><dd className="mono">{f.mode || "?"}</dd></div>}
+            <div><dt>Clé S3 (destination)</dt><dd className="mono" style={{ wordBreak: "break-all" }}>{f.key || "—"}</dd></div>
+            <div><dt>{f.status === "done" || f.status === "skipped" ? "Copié le" : "Dernière tentative"}</dt><dd>{f.finished ? dateTime(f.finished) : "—"}{f.duration !== null && (f.status === "done" || f.status === "skipped") ? ` · ${dur(f.duration)}` : ""}</dd></div>
+            <div><dt>Échecs</dt><dd>{f.attempts}</dd></div>
+            <div><dt>SHA-256</dt><dd className="mono" style={{ wordBreak: "break-all", fontSize: 12 }}>{f.sha256 || "—"}</dd></div>
+          </dl>
+          <h3 style={{ fontSize: 14, margin: "16px 0 6px" }}>Historique des incidents</h3>
+          {!d!.events.length ? <div className="muted" style={{ fontSize: 13 }}>Aucun incident noté pour ce fichier.</div> : (
+            <div className="table-wrap">
+              <table className="t" style={{ fontSize: 13 }}>
+                <thead><tr><th scope="col">Date</th><th scope="col">Lancement</th><th scope="col">Événement</th><th scope="col">Étape</th><th scope="col">Code</th><th scope="col">Détail</th></tr></thead>
+                <tbody>
+                  {d!.events.slice().reverse().map((e, i) => (
+                    <tr key={i}>
+                      <td style={{ whiteSpace: "nowrap" }}>{dateTime(e.at)}</td>
+                      <td style={{ whiteSpace: "nowrap" }}>{e.run ? runLabel(e.run) : "—"}</td>
+                      <td style={{ whiteSpace: "nowrap", fontWeight: 600 }}>{EVENT_LABEL[e.kind] || e.kind}</td>
+                      <td>{e.step ? STEP_LABEL[e.step] || e.step : "—"}</td>
+                      <td className="mono">{e.code || "—"}</td>
+                      <td style={{ wordBreak: "break-word" }}>{e.message}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </>
+      )}
+    </Modal>
   );
 }
 
@@ -516,6 +616,10 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
   const [query, setQuery] = useState("");
   const [follow, setFollow] = useState(true);
   const [res, setRes] = useState<LogResult | null>(null);
+  const [found, setFound] = useState<LogSearch | null>(null);
+  const [since, setSince] = useState("");
+  const [until, setUntil] = useState("");
+  const all = run === "*";
   const view = useRef<HTMLDivElement>(null);
   useEffect(() => { const t = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(t); }, [q]);
 
@@ -523,6 +627,13 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
     let alive = true;
     let timer: number;
     const load = async () => {
+      if (all) {
+        try {
+          const r = await api.get<LogSearch>(`/api/jobs/${enc(name)}/log/search?level=${lvl}&q=${enc(query)}&since=${enc(since)}&until=${enc(until)}&limit=1000`);
+          if (alive) { setFound(r); setRes((cur) => cur ? { ...cur, runs: r.runs } : { run: "*", runs: r.runs, lines: [], truncated: false }); }
+        } catch { /* affiché au prochain essai */ }
+        return;
+      }
       try {
         const r = await api.get<LogResult>(`/api/jobs/${enc(name)}/log?run=${enc(run)}&level=${lvl}&q=${enc(query)}&limit=1000`);
         if (!alive) return;
@@ -535,19 +646,24 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
     };
     load();
     return () => { alive = false; window.clearTimeout(timer); };
-  }, [name, run, lvl, query, running, follow]);
+  }, [name, run, lvl, query, running, follow, all, since, until]);
+  const searchParams = `level=${lvl}&q=${enc(query)}&since=${enc(since)}&until=${enc(until)}`;
 
   return (
     <section className="card" aria-labelledby="h-log">
       <div className="card-head">
         <h2 id="h-log">Journal d'activité</h2>
-        {res?.run && <a className="btn small" href={`/api/jobs/${enc(name)}/log/download?run=${enc(res.run)}`}><Icon name="download" />Télécharger</a>}
+        {all ? <a className="btn small" href={`/api/jobs/${enc(name)}/log/search.txt?${searchParams}`}><Icon name="download" />Exporter le résultat</a>
+          : res?.run && <a className="btn small" href={`/api/jobs/${enc(name)}/log/download?run=${enc(res.run)}`}><Icon name="download" />Télécharger</a>}
       </div>
       <div className="toolbar">
         <select aria-label="Lancement" value={run} onChange={(e) => setRun(e.target.value)}>
           <option value="">{running ? "Lancement en cours" : "Dernier lancement"}</option>
+          <option value="*">Tous les lancements</option>
           {res?.runs.map((r) => <option key={r} value={r}>{runLabel(r)}</option>)}
         </select>
+        {all && <label className="inline-label">Du <input type="datetime-local" aria-label="Du" value={since} onChange={(e) => setSince(e.target.value)} /></label>}
+        {all && <label className="inline-label">au <input type="datetime-local" aria-label="Au" value={until} onChange={(e) => setUntil(e.target.value)} /></label>}
         <select aria-label="Niveau" value={lvl} onChange={(e) => setLvl(e.target.value)}>
           <option value="">Tous les messages</option>
           <option value="info">Informations et plus</option>
@@ -555,12 +671,24 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
           <option value="error">Erreurs seulement</option>
         </select>
         <input type="search" placeholder="Rechercher (nom de fichier, erreur…)" aria-label="Rechercher dans le journal" value={q} onChange={(e) => setQ(e.target.value)} />
-        {running && !run && <label className="check" style={{ fontSize: 13 }}><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />Suivre en direct</label>}
+        {running && !run && !all && <label className="check" style={{ fontSize: 13 }}><input type="checkbox" checked={follow} onChange={(e) => setFollow(e.target.checked)} />Suivre en direct</label>}
       </div>
       <div className="hint" style={{ marginTop: -4 }}>
         Niveau enregistré pour cette tâche : <strong>{LOG_LEVELS[level]?.label || level}</strong> ({LOG_LEVELS[level]?.hint}).
         {level !== "files" && level !== "debug" && " Pour une ligne horodatée par fichier, choisir « Détaillé » dans le profil (section 5) ; l'heure de copie de chaque fichier reste de toute façon visible dans l'onglet Fichiers."}
       </div>
+      {all ? (
+        <>
+          <div className="logview" role="log" aria-live="off">
+            {!found ? <div className="muted" style={{ padding: "4px 14px" }}>Recherche…</div>
+              : !found.lines.length ? <div className="muted" style={{ padding: "4px 14px" }}>Aucune ligne trouvée dans les {found.runs_searched} lancement(s) gardé(s).</div>
+              : found.lines.map((l, i) => (
+                <div key={i}><span className="lt">{l.t || runLabel(l.run)}</span><span className={`ll lv-${l.level}`}>{l.level}</span><span>{l.msg}</span></div>
+              ))}
+          </div>
+          {found?.truncated && <div className="hint">Les 1 000 lignes les plus récentes sont affichées : « Exporter le résultat » donne toutes les lignes trouvées.</div>}
+        </>
+      ) : (<>
       <div className="logview" ref={view} role="log" aria-live="off">
         {!res?.lines.length && <div className="muted" style={{ padding: "4px 14px" }}>{res ? (res.runs.length ? "Aucune ligne pour ce filtre." : "Aucun journal : la tâche n'a pas encore été lancée.") : "Chargement…"}</div>}
         {res?.lines.map((l, i) => (
@@ -568,6 +696,7 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
         ))}
       </div>
       {res?.truncated && <div className="hint">Seules les 1 000 dernières lignes sont affichées : télécharger le journal pour l'avoir en entier.</div>}
+      </>)}
     </section>
   );
 }

@@ -245,6 +245,72 @@ for dirpath, _, files in os.walk("/srv/projets"):
 print(f"{n} objets copiés de bucket à bucket, identiques à la source")
 PY
 
+step "fichiers illisibles pour le compte any2s3 (vrais droits) : fiche, explication, test de lecture"
+mkdir -p /srv/droits/ferme
+echo "lisible" > /srv/droits/ok.txt
+echo "confidentiel" > /srv/droits/secret.bin
+echo "dans un répertoire fermé" > /srv/droits/ferme/dedans.txt
+chmod 755 /srv/droits; chmod 644 /srv/droits/ok.txt; chmod 600 /srv/droits/secret.bin
+chmod 755 /srv/droits/ferme; chmod 644 /srv/droits/ferme/dedans.txt
+PROFILE_DROITS=$(cat <<EOF
+version: 1
+name: droits
+source:
+  path: /srv/droits
+  min_age: 0s
+destination:
+  endpoint: http://127.0.0.1:9000
+  bucket: copie
+  prefix: droits/
+  credentials: ref:s3-test
+logs:
+  level: files
+  max_size: 64KiB
+EOF
+)
+api POST /api/profiles/import "$(python3.11 -c 'import json,sys; print(json.dumps({"yaml": sys.argv[1]}))' "$PROFILE_DROITS")" >/dev/null
+run_job() {
+    api POST "/api/jobs/$1/start" '{}' >/dev/null
+    for _ in $(seq 1 120); do
+        ST=$(api GET "/api/jobs/$1")
+        [ "$(echo "$ST" | json 'd["running"]')" = False ] && [ -n "$(echo "$ST" | json 'd.get("run_id") or ""')" ] && break
+        sleep 1
+    done
+    echo "$ST" | json 'd["counts"]'
+}
+run_job droits
+FAILED=$(api GET "/api/jobs/droits/files?status=failed" | json '" ".join(str(r["id"]) for r in d)')
+[ -n "$FAILED" ] || fail "secret.bin aurait dû être refusé au compte any2s3"
+FID=$(api GET "/api/jobs/droits/files?status=failed&q=secret" | json 'd[0]["id"]')
+DETAIL=$(api GET "/api/jobs/droits/files/$FID")
+echo "$DETAIL" | json '[(e["kind"], e["code"], e["step"]) for e in d["events"]]'
+echo "$DETAIL" | json 'd["events"][-1]["code"]' | grep -x EACCES >/dev/null || fail "code EACCES attendu"
+echo "$DETAIL" | json 'd["diagnosis"]["title"]' | grep "Lecture refusée" >/dev/null || fail "explication attendue"
+echo "$DETAIL" | json 'd["diagnosis"]["advice"]' | grep "setfacl -m u:any2s3:r /srv/droits/secret.bin" >/dev/null \
+    || fail "le conseil doit nommer le compte any2s3 et le fichier"
+CHECK=$(api POST "/api/jobs/droits/files/$FID/check" '{}')
+echo "$CHECK" | json '[(s["label"], s["ok"], s["code"]) for s in d["steps"]]'
+[ "$(echo "$CHECK" | json 'd["code"]')" = EACCES ] || fail "test de lecture : EACCES attendu"
+
+# répertoire non traversable : le test de lecture nomme le répertoire qui bloque
+chmod 700 /srv/droits/ferme
+CHECK2=$(api POST "/api/jobs/droits/files/$(api GET "/api/jobs/droits/files?status=all&q=dedans" | json 'd[0]["id"]')/check" '{}')
+echo "$CHECK2" | json 'd["steps"][0]["detail"]'
+echo "$CHECK2" | json 'd["steps"][0]["detail"]' | grep "^/srv/droits/ferme n'est pas traversable" >/dev/null \
+    || fail "le répertoire fermé doit être nommé"
+chmod 755 /srv/droits/ferme
+
+# l'administrateur corrige les droits : le test passe, le fichier se copie
+chmod 644 /srv/droits/secret.bin
+api POST "/api/jobs/droits/files/$FID/check" '{}' | json 'd["ok"]' | grep -x True >/dev/null || fail "test après correction"
+api POST "/api/jobs/droits/files/$FID/retry" '{}' >/dev/null
+run_job droits
+[ -z "$(api GET "/api/jobs/droits/files?status=failed" | json '" ".join(str(r["id"]) for r in d)')" ] || fail "échecs restants"
+api GET "/api/jobs/droits/files/$FID" | json '[e["kind"] for e in d["events"]]'
+api GET "/api/jobs/droits/log/search?q=secret.bin" | json 'len(d["lines"])'
+[ "$(api GET "/api/jobs/droits/log/search?q=secret.bin" | json 'len({l["run"] for l in d["lines"]})')" = 2 ] \
+    || fail "la recherche dans tous les lancements doit trouver les deux lancements"
+
 step "mise à jour any2s3 → any2s3 (réinstallation du même paquet) : rien ne bouge"
 dnf reinstall -y -q "$NEW_RPM"
 systemctl is-active any2s3

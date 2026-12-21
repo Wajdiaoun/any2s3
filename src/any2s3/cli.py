@@ -98,7 +98,7 @@ class _LevelFilter(logging.Filter):
 
 
 def _setup_logging(job_dir: Path | None, verbose: bool, console: bool = True, *, run_id: str | None = None,
-                   level: str = "normal") -> Path | None:
+                   level: str = "normal", logs=None) -> Path | None:
     root = logging.getLogger()
     root.setLevel(logging.DEBUG)
     for h in list(root.handlers):
@@ -107,7 +107,14 @@ def _setup_logging(job_dir: Path | None, verbose: bool, console: bool = True, *,
     if job_dir is not None:
         (job_dir / "logs").mkdir(parents=True, exist_ok=True)
         logfile = job_dir / "logs" / f"{run_id or datetime.now().strftime('%Y%m%d-%H%M%S')}.log"
-        fh = logging.FileHandler(logfile, encoding="utf-8")
+        if logs is not None:   # mêmes règles que l'interface : taille plafonnée, anciens fichiers compressés
+            from .core.logfiles import run_handler
+            from .units import parse_size
+
+            fh = run_handler(logfile, max_bytes=parse_size(logs.max_size), max_files=logs.max_files,
+                             compress=logs.compress)
+        else:
+            fh = logging.FileHandler(logfile, encoding="utf-8")
         fh.setLevel(logging.DEBUG)
         fh.addFilter(_LevelFilter("debug" if verbose else level))
         fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(threadName)s : %(message)s"))
@@ -133,7 +140,8 @@ def cmd_run(args) -> int:
     job = Job(profile, args.state_dir, store=_store(args))
     job.full_scan = args.full_scan
     interactive = sys.stdout.isatty() and not args.no_progress
-    logfile = _setup_logging(job.dir, args.verbose, console=True, run_id=job.run_id, level=profile.logs.level)
+    logfile = _setup_logging(job.dir, args.verbose, console=True, run_id=job.run_id, level=profile.logs.level,
+                             logs=profile.logs)
 
     hits = {"n": 0}
 

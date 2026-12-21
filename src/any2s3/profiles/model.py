@@ -261,6 +261,18 @@ class Logs(_Strict):
     """
     level: Literal["errors", "normal", "files", "debug"] = "normal"
     keep_runs: int = Field(30, ge=1, le=1000)
+    # taille d'un fichier de journal ; au-delà il est compressé (gzip) et un nouveau commence ;
+    # max_files fichiers gardés par lancement (le plus ancien est effacé ensuite)
+    max_size: str = "50MiB"
+    max_files: int = Field(10, ge=1, le=1000)
+    compress: bool = True
+
+    @field_validator("max_size")
+    @classmethod
+    def _check_size(cls, v):
+        if parse_size(v) < 64 * 1024:
+            raise ValueError("max_size : au moins 64KiB")
+        return v
 
 
 class Resilience(_Strict):

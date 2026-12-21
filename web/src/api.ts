@@ -173,6 +173,26 @@ export interface FileRow {
   rate: number | null; sha256: string | null;
 }
 
+export interface FileEvent { at: number; run: string | null; kind: string; code: string | null; step: string | null; message: string }
+export interface Diagnosis { title: string; advice: string }
+export interface FileDetail {
+  file: FileRow & {
+    source_path: string; etag: string | null; uid: number | null; gid: number | null; mode: string | null;
+    updated: number; status_label: string; source_type: "files" | "s3";
+  };
+  events: FileEvent[];
+  diagnosis: Diagnosis | null;
+}
+export interface FileCheck {
+  ok: boolean; path: string; code: string | null; changed?: boolean;
+  steps: { label: string; ok: boolean; detail: string; code: string | null }[];
+  diagnosis: Diagnosis | null;
+}
+export interface LogSearch {
+  lines: { run: string; t: string; level: string; thread: string; msg: string }[];
+  truncated: boolean; runs_searched: number; runs: string[];
+}
+
 export interface ProbeStep { id: string; label: string; status: "pending" | "running" | "ok" | "warn" | "fail" | "skip"; detail: string; hint: string; ms: number | null }
 export interface ProbeState { id: string; profile: string; steps: ProbeStep[]; done: boolean; ok: boolean; failures: number; warnings: number; current: string | null; elapsed: number }
 

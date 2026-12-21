@@ -2,6 +2,25 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.9.0] - 2026-12-22
+
+### Ajouté
+- **Fiche de chaque fichier** (onglet Fichiers, clic sur le nom) : ce que le scan a vu (taille, date, propriétaire, droits), clé S3, SHA-256, et **historique de ses incidents** (échecs avec code système EACCES / EIO / ESTALE / AccessDenied…, étape, lancement ; nouveaux essais ; remises en file pendant une coupure ; tests de lecture ; copie réussie après échec). Seuls les incidents sont notés, gardés dans le suivi de la tâche : rien ne s'efface avec la rotation des journaux, même sur des millions de fichiers.
+- **Explication de l'erreur et conseil** : lecture refusée (compte du service, propriétaire et droits du fichier, commande setfacl prête), erreur d'entrée/sortie, référence NFS périmée, fichier disparu, modifié pendant la copie, nom non UTF-8 (convmv), objet archivé, accès refusé par S3…
+- **Tester la lecture** : relit le fichier tout de suite avec le compte du service, sans rien copier (répertoires parents, en nommant celui qui bloque ; ouverture ; lecture du début et de la fin) ; pour une source S3, relit l'objet. Puis « Relancer ce fichier ».
+- **Recherche dans tous les lancements** du journal d'activité, avec plage de dates, et export de toutes les lignes trouvées.
+
+### Changé
+- **Journaux des grosses copies** : découpés en fichiers de `logs.max_size` (50 Mio), les précédents **compressés en gzip**, `logs.max_files` fichiers gardés par lancement (10) ; réglables dans le profil (section 5). Auparavant : 4 fichiers de 50 Mio non compressés, et le début des copies de plus d'environ 1,3 million de fichiers était perdu au niveau « Détaillé ». La commande `any2s3 run` applique les mêmes règles.
+- Le téléchargement d'un lancement décompresse et rassemble ses fichiers dans l'ordre.
+- Suivi de la tâche : schéma v3 (historique des incidents), mis à jour automatiquement ; un suivi de la 0.8 reste lisible.
+
+### Tests
+- Fichier illisible : fiche, historique, explication, test de lecture, correction, relance ; erreur d'entrée/sortie ; répertoire parent fermé ; fichier spécial ; objet S3 supprimé.
+- 3000 fichiers au niveau « Détaillé » avec des fichiers de journal de 64 Kio : rotation et compression, recherche d'une ligne dans un fichier compressé, recherche dans deux lancements avec plage de dates, export dans l'ordre, téléchargement complet, limites de taille.
+- Parcours navigateur : fiche d'un fichier en échec, test de lecture, recherche dans tous les lancements.
+- Test du RPM dans Rocky Linux 9 avec de vrais droits refusés au compte any2s3 (fichier 0600 de root, répertoire fermé) : code EACCES, conseil `setfacl -m u:any2s3:r …`, répertoire bloquant nommé, copie après correction.
+
 ## [0.8.0] - 2026-12-22
 
 ### Ajouté

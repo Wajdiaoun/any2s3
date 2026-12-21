@@ -597,6 +597,7 @@ class Job:
                         p.unlink()
                 log.info("suivi de la tâche réinitialisé : départ de zéro")
             self.journal = jrnl = J.Journal(self.journal_path)
+            jrnl.run_id = self.run_id
             self.stop_monitor = False
             monitor.start()
             watcher.start()

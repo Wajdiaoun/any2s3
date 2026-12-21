@@ -12,7 +12,6 @@ import sqlite3
 import threading
 import time
 from datetime import datetime
-from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from ..core import journal as J
@@ -20,8 +19,10 @@ from dataclasses import asdict
 
 from ..core.engine import PHASE_LABELS, Job, JobLocked, TargetMismatch, target_change
 from ..core.keys import display_path
+from ..core.logfiles import forward_lines, matching_lines_reversed, reverse_lines, run_files, run_handler
 from ..profiles.model import Profile
 from ..secrets import SecretStore
+from ..units import parse_size
 
 log = logging.getLogger(__name__)
 
@@ -58,23 +59,7 @@ class NoFileEvents(logging.Filter):
         return record.name != "any2s3.files"
 
 
-def _reverse_lines(path: Path, chunk: int = 65536):
-    """Lignes d'un fichier, de la dernière à la première, sans tout lire en mémoire."""
-    with open(path, "rb") as fh:
-        fh.seek(0, os.SEEK_END)
-        pos, rest = fh.tell(), b""
-        while pos > 0:
-            step = min(chunk, pos)
-            pos -= step
-            fh.seek(pos)
-            data = fh.read(step) + rest
-            lines = data.split(b"\n")
-            rest = lines[0]
-            for line in reversed(lines[1:]):
-                if line:
-                    yield line.decode("utf-8", "replace")
-        if rest:
-            yield rest.decode("utf-8", "replace")
+_reverse_lines = reverse_lines   # ancien nom
 
 
 STATUS_FR = {J.DONE: "copié", J.SKIPPED: "identique", J.FAILED: "échec", J.PENDING: "à copier",
@@ -209,7 +194,9 @@ class JobManager:
         Seuls les messages des fils de cette tâche y entrent (plusieurs tâches peuvent tourner)."""
         logs = job.dir / "logs"
         logs.mkdir(parents=True, exist_ok=True)
-        h = RotatingFileHandler(logs / f"{job.run_id}.log", maxBytes=50 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        lg = job.profile.logs
+        h = run_handler(logs / f"{job.run_id}.log", max_bytes=parse_size(lg.max_size), max_files=lg.max_files,
+                        compress=lg.compress)
         h.setLevel(logging.DEBUG)
         h.setFormatter(logging.Formatter(LOG_FORMAT))
         h.addFilter(JobLogFilter(job.tag, job.profile.logs.level))
@@ -405,13 +392,34 @@ class JobManager:
         return sorted((i for i in ids if re.fullmatch(r"(run-)?[0-9]{8}-[0-9]{6}|server", i)), reverse=True)
 
     def _log_files(self, name: str, run_id: str) -> list[Path]:
-        """Fichiers d'un lancement, du plus ancien au plus récent (rotations comprises)."""
-        logs = self.state_dir / "jobs" / name / "logs"
-        base = logs / f"{run_id}.log"
-        files = sorted(logs.glob(f"{run_id}.log.*"), key=lambda p: -int(p.suffix[1:]) if p.suffix[1:].isdigit() else 0)
-        if base.exists():
-            files.append(base)
-        return files
+        """Fichiers d'un lancement, du plus ancien au plus récent (rotations comprises, compressées ou non)."""
+        return run_files(self.state_dir / "jobs" / name / "logs", run_id)
+
+    @staticmethod
+    def _line_filter(level: str, search: str, since: str = "", until: str = ""):
+        minimum = {"": 0, "debug": 10, "info": 20, "warning": 30, "error": 40}.get(level, 0)
+        needle = search.lower()
+        since, until = since.replace("T", " "), until.replace("T", " ")
+
+        def parse(raw: str):
+            m = LOG_LINE.match(raw)
+            return m.groups() if m else ("", "INFO", "", raw)
+
+        def keep(raw: str) -> bool:
+            if needle and needle not in raw.lower():
+                return False
+            t, lvl, _thread, msg = parse(raw)
+            if needle and needle not in msg.lower():
+                return False
+            if getattr(logging, lvl, 20) < minimum:
+                return False
+            if since and t and t < since:
+                return False
+            if until and t and t > until:
+                return False
+            return True
+
+        return keep, parse
 
     def log_lines(self, name: str, run_id: str | None = None, *, level: str = "", search: str = "",
                   limit: int = 500) -> dict:
@@ -421,29 +429,51 @@ class JobManager:
             run_id = job.run_id if job is not None and self.running(name) else (runs[0] if runs else None)
         if run_id is None or run_id not in runs:
             return {"run": run_id, "runs": runs, "lines": [], "truncated": False}
-        minimum = {"": 0, "debug": 10, "info": 20, "warning": 30, "error": 40}.get(level, 0)
-        needle = search.lower()
+        keep, parse = self._line_filter(level, search)
         out: list[dict] = []
         truncated = False
         for f in reversed(self._log_files(name, run_id)):
-            for raw in _reverse_lines(f):
-                m = LOG_LINE.match(raw)
-                if m:
-                    t, lvl, thread, msg = m.groups()
-                else:
-                    t, lvl, thread, msg = "", "INFO", "", raw
-                if getattr(logging, lvl, 20) < minimum:
-                    continue
-                if needle and needle not in msg.lower():
-                    continue
-                if len(out) >= limit:
-                    truncated = True
-                    break
+            got, more = matching_lines_reversed(f, keep, limit - len(out))
+            for raw in got:
+                t, lvl, thread, msg = parse(raw)
                 out.append({"t": t, "level": lvl, "thread": thread.split(":", 1)[-1], "msg": msg})
-            if truncated:
+            if more or len(out) >= limit:
+                truncated = more or len(out) >= limit
                 break
         out.reverse()
         return {"run": run_id, "runs": runs, "lines": out, "truncated": truncated}
+
+    def search_logs(self, name: str, *, search: str = "", level: str = "", since: str = "", until: str = "",
+                    limit: int = 500) -> dict:
+        """Recherche dans tous les lancements gardés (fichiers compressés compris), du plus récent au plus
+        ancien ; `since` / `until` : « AAAA-MM-JJ HH:MM » (heure locale du serveur)."""
+        keep, parse = self._line_filter(level, search, since, until)
+        out: list[dict] = []
+        truncated = False
+        scanned = 0
+        for run_id in self.log_runs(name):
+            files = self._log_files(name, run_id)
+            for f in reversed(files):
+                got, more = matching_lines_reversed(f, keep, limit - len(out))
+                for raw in got:
+                    t, lvl, thread, msg = parse(raw)
+                    out.append({"run": run_id, "t": t, "level": lvl, "thread": thread.split(":", 1)[-1], "msg": msg})
+                if more or len(out) >= limit:
+                    truncated = True
+                    break
+            scanned += 1
+            if truncated:
+                break
+        return {"lines": out, "truncated": truncated, "runs_searched": scanned, "runs": self.log_runs(name)}
+
+    def iter_search(self, name: str, *, search: str = "", level: str = "", since: str = "", until: str = ""):
+        """Toutes les lignes trouvées, dans l'ordre chronologique (export, sans limite)."""
+        keep, _parse = self._line_filter(level, search, since, until)
+        for run_id in reversed(self.log_runs(name)):
+            for f in self._log_files(name, run_id):
+                for raw in forward_lines(f):
+                    if keep(raw):
+                        yield f"{run_id} {raw}\n"
 
     def log_path_list(self, name: str, run_id: str) -> list[Path]:
         if run_id not in self.log_runs(name):
@@ -548,6 +578,91 @@ class JobManager:
         self._jobs.pop(name, None)
         self._errors.pop(name, None)
         log.info("suivi de la tâche %s réinitialisé", name)
+
+    # ------------------------------------------------------------ fiche d'un fichier
+    def _journal_for_write(self, name: str) -> tuple[J.Journal, bool]:
+        """Journal de la tâche : celui de la copie en cours, ou ouvert pour l'occasion (à refermer)."""
+        job = self._jobs.get(name)
+        if job is not None and self.running(name) and job.journal is not None:
+            return job.journal, False
+        return J.Journal(self.journal_path(name)), True
+
+    def _source_path(self, profile: Profile, relpath: bytes) -> str:
+        src = profile.source
+        if src.type == "s3":
+            return f"s3://{src.s3.bucket}/{src.s3.prefix}{relpath.decode('utf-8', 'replace')}"  # type: ignore[union-attr]
+        return os.path.join(src.path, display_path(relpath))  # type: ignore[arg-type]
+
+    def file_detail(self, profile: Profile, file_id: int) -> dict | None:
+        """Fiche d'un fichier : ce que le scan a vu, sa copie, l'historique de ses incidents et une
+        explication de la dernière erreur."""
+        from ..core.diagnose import explain, mode_text
+
+        jp = self.journal_path(profile.name)
+        if not jp.exists():
+            return None
+        j = J.Journal(jp, readonly=True)
+        try:
+            d = j.file_detail(file_id)
+            if d is None:
+                return None
+            events = j.events(file_id)
+        finally:
+            j.close()
+        path = self._source_path(profile, d["relpath"])
+        # explication : de la dernière erreur si le fichier n'est pas copié, sinon du dernier test de
+        # lecture s'il a échoué (un fichier copié depuis n'a plus rien à expliquer)
+        problem = d["status"] in (J.FAILED, J.EXCLUDED, J.DEFERRED, J.VANISHED)
+        if problem:
+            last = next((e for e in reversed(events) if e["kind"] in ("failed", "check") and e["code"]), None)
+        else:
+            last = next((e for e in reversed(events) if e["kind"] in ("check", "ok")), None)
+            last = last if last and last["kind"] == "check" and last["code"] else None
+        diagnosis = None
+        if problem or last:
+            diagnosis = explain(last["code"] if last else None, (last or {}).get("message") or d["error"] or "",
+                                source_kind=profile.source.type, path=path, uid=d["uid"], gid=d["gid"], mode=d["mode"])
+            if diagnosis is None and d["status"] == J.VANISHED:
+                diagnosis = explain("ENOENT", source_kind=profile.source.type, path=path)
+        view = self._file_view({**d, "relpath": d["relpath"]})
+        view.update({"source_path": path, "etag": d["etag"], "uid": d["uid"], "gid": d["gid"],
+                     "mode": mode_text(d["mode"]) if d["mode"] is not None else None, "updated": d["updated"],
+                     "status_label": STATUS_FR.get(d["status"], d["status"]), "source_type": profile.source.type})
+        return {"file": view, "events": events, "diagnosis": diagnosis}
+
+    def check_file(self, profile: Profile, file_id: int) -> dict:
+        """Test de lecture immédiat du fichier (ou de l'objet S3), noté dans son historique."""
+        from ..core.diagnose import CHECK_TIMEOUT, check_file, check_object, explain
+        from ..core.probe import _with_timeout
+        from ..core.sources import make_source
+
+        j, close = self._journal_for_write(profile.name)
+        try:
+            row = j.get_file(file_id)
+            job = self._jobs.get(profile.name)
+            source = job.source if job is not None and self.running(profile.name) else make_source(profile, self.store)
+            try:
+                if source.kind == "s3":
+                    res = _with_timeout(lambda: check_object(source, row), CHECK_TIMEOUT)
+                else:
+                    res = _with_timeout(lambda: check_file(source.root, row.relpath, size=row.size,
+                                                           mtime_ns=row.mtime_ns), CHECK_TIMEOUT)
+            except TimeoutError:
+                res = {"ok": False, "path": self._source_path(profile, row.relpath), "code": "ETIMEDOUT",
+                       "steps": [{"label": "Lecture", "ok": False, "code": "ETIMEDOUT",
+                                  "detail": f"aucune réponse en {CHECK_TIMEOUT:.0f} s (montage NFS bloqué ?)"}]}
+            failed = next((s for s in res["steps"] if not s["ok"]), None)
+            j.add_event(file_id, "check", "test de lecture réussi" if res["ok"] else
+                        f"test de lecture : {failed['label'].lower()} — {failed['detail']}" if failed else "échec",
+                        code=res.get("code"))
+            res["diagnosis"] = None if res["ok"] else explain(
+                res.get("code"), failed["detail"] if failed else "", source_kind=profile.source.type,
+                path=self._source_path(profile, row.relpath), uid=res.get("uid", row.uid), gid=res.get("gid", row.gid),
+                mode=res.get("mode", row.mode))
+            return res
+        finally:
+            if close:
+                j.close()
 
     def retry_file(self, name: str, file_id: int) -> None:
         if self.running(name):

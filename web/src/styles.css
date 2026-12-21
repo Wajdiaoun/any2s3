@@ -245,3 +245,11 @@ pre.yaml { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 1.
 .diff tr.changed td { background: #fff6e5; }
 .option { border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
 .option p { margin: 0; font-size: 13px; color: var(--muted); }
+
+/* fiche d'un fichier */
+.file-link { text-align: left; font-weight: 600; color: var(--ink); text-decoration: underline; text-decoration-color: #c5cfdb; text-underline-offset: 3px; }
+.file-link:hover { color: var(--accent); }
+.facts { margin: 0; font-size: 13px; gap: 10px 16px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 2px 0 0; font-weight: 600; }
+.inline-label { display: flex; align-items: center; gap: 6px; font-size: 13px; }

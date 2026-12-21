@@ -189,7 +189,7 @@ def test_journal_upgrade_from_previous_version(tmp_path):
     assert not ro.has_times and ro.list_files()[0]["finished"] is None
     ro.close()
     j = J.Journal(path)
-    assert j.has_times and j.get_meta("schema_version") == "2"
+    assert j.has_times and j.get_meta("schema_version") == str(J.SCHEMA_VERSION)
     j.set_status(1, J.DONE, started=10.0)
     assert j.list_files(("done",))[0]["started"] == 10.0
     j.close()
@@ -245,3 +245,36 @@ def test_probe_through_a_proxy(tmp_path, s3_endpoint, bucket):
         assert steps["write"]["status"] == "ok" and proxy.requests > 3
     finally:
         proxy.close()
+
+
+def test_journal_from_0_8_gets_file_history(tmp_path):
+    """Suivi écrit par la 0.8 (sans table d'historique) : relu tel quel, l'historique s'ajoute ensuite."""
+    import re
+
+    # schéma de la 0.8 : le même, sans la table d'historique
+    ns = {"_SCHEMA": re.sub(r"CREATE TABLE IF NOT EXISTS events \(.*?\);\nCREATE INDEX IF NOT EXISTS events_file[^;]*;\n",
+                            "", J._SCHEMA, flags=re.S)}
+    assert "events" not in ns["_SCHEMA"] and "CREATE TABLE IF NOT EXISTS parts" in ns["_SCHEMA"]
+    path = tmp_path / "journal.db"
+    db = sqlite3.connect(path)
+    db.executescript(ns["_SCHEMA"])
+    db.execute("ALTER TABLE files ADD COLUMN started REAL")
+    db.execute("ALTER TABLE files ADD COLUMN finished REAL")
+    db.execute("INSERT INTO meta VALUES('schema_version', '2')")
+    db.execute("INSERT INTO files(relpath, size, mtime_ns, status, error, scan_id, updated) VALUES(?,?,?,?,?,?,?)",
+               (b"illisible.bin", 5, 1, J.FAILED, "lecture source : Permission denied", 1, 0))
+    db.commit()
+    db.close()
+    ro = J.Journal(path, readonly=True)
+    assert ro.events(1) == [] and ro.file_detail(1)["error"].endswith("Permission denied")
+    ro.close()
+    j = J.Journal(path)
+    j.run_id = "20261222-010000"
+    j.add_event(1, "failed", "lecture source : Permission denied", code="EACCES", step="read")
+    assert j.get_meta("schema_version") == str(J.SCHEMA_VERSION)
+    ev = j.events(1)
+    assert ev[0]["code"] == "EACCES" and ev[0]["run"] == "20261222-010000" and ev[0]["step"] == "read"
+    for i in range(J.Journal.EVENTS_PER_FILE + 30):
+        j.add_event(1, "retry", f"essai {i}")
+    assert len(j.events(1)) == J.Journal.EVENTS_PER_FILE      # borné : les plus anciens s'effacent
+    j.close()

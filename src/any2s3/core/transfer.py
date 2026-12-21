@@ -15,6 +15,7 @@ Garanties :
 from __future__ import annotations
 
 import base64
+import errno as _errno
 import hashlib
 import logging
 import random
@@ -279,6 +280,19 @@ def is_retriable(exc: Exception) -> bool:
     return False
 
 
+def error_code(exc: BaseException) -> str:
+    """Code court d'une erreur, pour l'historique d'un fichier : EACCES, EIO, AccessDenied…"""
+    if isinstance(exc, SourceChanged):
+        return "MODIFIE"
+    if isinstance(exc, TooLarge):
+        return "TROP_GROS"
+    if isinstance(exc, UploadLost):
+        return "UPLOAD_PERDU"
+    if isinstance(exc, OSError) and exc.errno:
+        return _errno.errorcode.get(exc.errno, str(exc.errno))
+    return _error_code(exc) or exc.__class__.__name__  # type: ignore[arg-type]
+
+
 def describe(exc: Exception) -> str:
     code = _error_code(exc)
     if code:
@@ -307,6 +321,12 @@ class Uploader:
         # outage_check(kind, exc) -> True si l'erreur vient d'une coupure générale (source ou S3)
         self.outage_check = outage_check or (lambda kind, exc: False)
         self.in_outage = in_outage or (lambda: False)
+        self._tl = threading.local()   # fichier traité par ce fil (historique des incidents)
+
+    def _step_of(self, fid: int) -> str | None:
+        with self.stats._lock:
+            a = self.stats.files.get(fid)
+            return a.step if a is not None else None
 
     def close(self) -> None:
         self._parts_pool.shutdown(wait=True)
@@ -331,6 +351,10 @@ class Uploader:
                 delay = min(60.0, (2 ** attempt)) * (0.5 + random.random() / 2)
                 log.warning("%s : %s — nouvel essai %d/%d dans %.0fs", what, describe(exc), attempt,
                             self.cfg.retries, delay)
+                fid = getattr(self._tl, "fid", None)
+                if fid is not None:
+                    self.j.add_event(fid, "retry", f"{what} : {describe(exc)} — nouvel essai {attempt}/{self.cfg.retries}",
+                                     code=error_code(exc), step=self._step_of(fid))
                 if self.stop.wait(delay):
                     raise Interrupted() from exc
 
@@ -341,21 +365,31 @@ class Uploader:
         self.stats.set_active(row.id, name, row.size)
         t0 = time.time()
         self._started[row.id] = t0
+        self._tl.fid = row.id
 
-        def failed(msg: str) -> str:
+        def failed(msg: str, exc: BaseException | None = None) -> str:
             self.j.set_status(row.id, J.FAILED, msg, attempt=True, started=t0)
+            self.j.add_event(row.id, "failed", msg, code=error_code(exc) if exc is not None else None,
+                             step=self._step_of(row.id))
             log.error("%s : %s", name, msg)
             self.stats.add(files_failed=1)
             return J.FAILED
 
-        def requeue() -> str:
+        def requeue(exc: BaseException | None = None) -> str:
             # en cours d'envoi multipart : on garde l'upload, il reprendra à la part manquante
             self.j.set_status(row.id, J.IN_PROGRESS if self.j.get_upload(row.id) else J.PENDING, None)
+            cause = exc.__cause__ if exc is not None and exc.__cause__ is not None else exc
+            self.j.add_event(row.id, "requeued", "remis en file pendant une coupure"
+                             + (f" ({describe(cause)})" if cause is not None and not isinstance(cause, Requeued) else ""),
+                             code=error_code(cause) if cause is not None and not isinstance(cause, Requeued) else None,
+                             step=self._step_of(row.id))
             log.debug("%s : remis en file (coupure)", name)
             raise Requeued()
 
         try:
             status = self._upload(row, path)
+            if status == J.DONE and row.attempts:
+                self.j.add_event(row.id, "ok", f"copié après {row.attempts} échec(s)")
             with self.stats._lock:
                 self.stats.net_failures_in_a_row = 0
             secs = max(time.time() - t0, 1e-6)
@@ -366,28 +400,28 @@ class Uploader:
             return status
         except Interrupted:
             raise
-        except Requeued:
-            return requeue()
+        except Requeued as exc:
+            return requeue(exc)
         except TransferError as exc:
-            return failed(str(exc))
+            return failed(str(exc), exc)
         except UploadLost as exc:
             self.j.drop_upload(row.id)
-            return failed(f"upload multipart perdu côté S3, à reprendre : {exc}")
+            return failed(f"upload multipart perdu côté S3, à reprendre : {exc}", exc)
         except OSError as exc:
             if isinstance(exc, (ConnectionError, TimeoutError)):
                 if self.outage_check("s3", exc):
-                    return requeue()
+                    return requeue(exc)
                 self.stats.add(net_failures_in_a_row=1)
-                return failed(f"réseau : {describe(exc)}")
+                return failed(f"réseau : {describe(exc)}", exc)
             if self.outage_check("source", exc):
-                return requeue()
-            return failed(f"lecture source : {exc.strerror or exc}")
+                return requeue(exc)
+            return failed(f"lecture source : {exc.strerror or exc}", exc)
         except Exception as exc:  # noqa: BLE001
             if is_retriable(exc):
                 if self.outage_check("s3", exc):
-                    return requeue()
+                    return requeue(exc)
                 self.stats.add(net_failures_in_a_row=1)
-            return failed(describe(exc))
+            return failed(describe(exc), exc)
         finally:
             self._started.pop(row.id, None)
             self.stats.set_active(row.id, None)
@@ -613,6 +647,7 @@ class Uploader:
         lost = threading.Event()
 
         def send_part(n: int) -> None:
+            self._tl.fid = row.id
             if self.stop.is_set() or lost.is_set():
                 raise Interrupted()
             if not self.limiter.wait_not_paused(self.stop):

@@ -151,6 +151,33 @@ Reprise rapide : après une interruption (arrêt, coupure, redémarrage), la tâ
 
 Le réglage serveur `resume_on_start: false` (`/etc/any2s3/server.yaml`) désactive toute reprise automatique au démarrage, quels que soient les profils.
 
+## Fichier non copié : retrouver et comprendre
+
+Le suivi de chaque tâche garde, pour chaque fichier, son état, l'heure de sa copie et l'**historique de ses incidents** (échecs avec leur code système, nouveaux essais, remises en file pendant une coupure, tests de lecture). Seuls les incidents sont notés : cet historique reste petit sur des millions de fichiers, et il ne s'efface pas avec la rotation des journaux.
+
+Dans la tâche, onglet **Fichiers** : filtrer « En échec », chercher un nom, puis cliquer le fichier pour ouvrir sa **fiche** :
+
+- ce que le scan a vu (taille, date, propriétaire, droits), la clé S3, le SHA-256 ;
+- l'historique des incidents : date, lancement, étape (lecture, envoi, vérification), code (`EACCES`, `EIO`, `ESTALE`, `AccessDenied`…) ;
+- une **explication** de la dernière erreur avec la commande à lancer. Par exemple, pour une lecture refusée : `setfacl -m u:any2s3:r <fichier>`. Pour une erreur d'entrée/sortie : `dd if=<fichier> of=/dev/null bs=1M` et `dmesg` ;
+- **Tester la lecture** : relit le fichier tout de suite, avec le compte du service, sans rien copier. Le test vérifie chaque répertoire parent (et nomme celui qui bloque), l'ouverture, puis la lecture du début et de la fin. Pour une source S3, il relit l'objet ;
+- **Relancer ce fichier** une fois la cause corrigée.
+
+## Journaux des grosses copies
+
+Le journal d'activité d'un lancement est découpé en fichiers de `logs.max_size` (50 Mio par défaut). Les fichiers précédents sont compressés en gzip (environ 10 fois plus petits), et `logs.max_files` fichiers sont gardés par lancement (10 par défaut). Au niveau « Détaillé » (une ligne par fichier, environ 150 octets), 10 fichiers de 50 Mio couvrent environ 3 millions de fichiers. Pour plus, augmenter `max_files` : l'historique des incidents de la fiche de chaque fichier, lui, n'est jamais limité.
+
+```yaml
+logs:
+  level: files        # errors | normal | files | debug
+  max_size: 50MiB     # taille d'un fichier de journal (au moins 64KiB)
+  max_files: 10       # fichiers gardés par lancement
+  compress: true      # fichiers précédents compressés (gzip)
+  keep_runs: 30       # lancements gardés
+```
+
+Onglet **Journal d'activité** : un lancement, ou **Tous les lancements** pour chercher dans tout ce qui est gardé, fichiers compressés compris, avec une plage de dates. **Exporter le résultat** donne toutes les lignes trouvées, dans l'ordre, préfixées par le lancement. **Télécharger** donne un lancement entier, décompressé, en un seul fichier.
+
 ## Dépannage : interface qui ne répond plus
 
 Si l'interface ne répond plus (504 derrière nginx) alors que le service tourne, ces commandes écrivent dans le journal ce que fait chaque fil du programme à cet instant, sans l'arrêter :

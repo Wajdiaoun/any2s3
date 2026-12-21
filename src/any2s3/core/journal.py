@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterator
 
-SCHEMA_VERSION = 2   # 2 : heures de début et de fin de copie de chaque fichier
+SCHEMA_VERSION = 3   # 2 : heures de début et de fin de copie ; 3 : historique des incidents par fichier
 
 # Statuts d'un fichier
 PENDING = "pending"          # à copier
@@ -58,6 +58,17 @@ CREATE TABLE IF NOT EXISTS uploads (
     mtime_ns   INTEGER NOT NULL,
     created    REAL NOT NULL
 );
+CREATE TABLE IF NOT EXISTS events (
+    id       INTEGER PRIMARY KEY,
+    file_id  INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+    at       REAL NOT NULL,
+    run_id   TEXT,
+    kind     TEXT NOT NULL,
+    code     TEXT,
+    step     TEXT,
+    message  TEXT
+);
+CREATE INDEX IF NOT EXISTS events_file ON events(file_id, id);
 CREATE TABLE IF NOT EXISTS parts (
     file_id     INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
     part_number INTEGER NOT NULL,
@@ -104,6 +115,7 @@ class Journal:
         """readonly : lecture seule, sans rien écrire (état affiché pendant qu'une copie tourne)."""
         self.path = Path(path)
         self._lock = threading.RLock()
+        self.run_id: str | None = None   # lancement en cours, noté dans l'historique des fichiers
         if readonly:
             self._db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False,
                                        isolation_level=None, timeout=60)
@@ -156,6 +168,33 @@ class Journal:
         with self._lock:
             self._db.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                              (key, value))
+
+    # --- historique des incidents par fichier ---------------------------------
+    EVENTS_PER_FILE = 100   # les plus anciens au-delà sont effacés (fichier qui échoue à chaque lancement)
+
+    def add_event(self, fid: int, kind: str, message: str = "", *, code: str | None = None,
+                  step: str | None = None) -> None:
+        """Note un incident sur un fichier (échec, nouvel essai, remise en file, test de lecture…).
+        Seuls les incidents sont notés, pas les copies réussies : la table reste petite même sur des
+        millions de fichiers, et rien ne s'efface avec la rotation des journaux d'activité."""
+        with self._lock:
+            try:
+                self._db.execute("INSERT INTO events(file_id, at, run_id, kind, code, step, message) "
+                                 "VALUES(?,?,?,?,?,?,?)", (fid, time.time(), self.run_id, kind, code, step,
+                                                           (message or "")[:2000]))
+                self._db.execute("DELETE FROM events WHERE file_id=? AND id <= (SELECT id FROM events WHERE "
+                                 "file_id=? ORDER BY id DESC LIMIT 1 OFFSET ?)", (fid, fid, self.EVENTS_PER_FILE))
+            except sqlite3.OperationalError:
+                pass   # journal en lecture seule ou d'une version sans historique
+
+    def events(self, fid: int) -> list[dict]:
+        with self._lock:
+            try:
+                rows = self._db.execute("SELECT at, run_id, kind, code, step, message FROM events WHERE file_id=? "
+                                        "ORDER BY id", (fid,)).fetchall()
+            except sqlite3.OperationalError:   # journal d'avant la 0.9 ouvert en lecture seule
+                return []
+        return [{"at": a, "run": r, "kind": k, "code": c, "step": st, "message": m} for a, r, k, c, st, m in rows]
 
     def del_meta(self, key: str) -> None:
         with self._lock:
@@ -251,6 +290,19 @@ class Journal:
         with self._lock:
             r = self._db.execute(f"SELECT {_FILE_COLS} FROM files WHERE id=?", (fid,)).fetchone()
         return FileRow(*r)
+
+    def file_detail(self, fid: int) -> dict | None:
+        """Tout ce que le suivi sait d'un fichier (fiche de l'interface)."""
+        times = "started, finished" if self.has_times else "NULL, NULL"
+        with self._lock:
+            r = self._db.execute(f"SELECT {_FILE_COLS}, {times}, updated FROM files WHERE id=?", (fid,)).fetchone()
+        if r is None:
+            return None
+        row = FileRow(*r[:13])
+        return {"id": row.id, "relpath": row.relpath, "size": row.size, "mtime_ns": row.mtime_ns, "mode": row.mode,
+                "uid": row.uid, "gid": row.gid, "key": row.key, "status": row.status, "sha256": row.sha256,
+                "etag": row.etag, "attempts": row.attempts, "error": row.error, "started": r[13],
+                "finished": r[14], "updated": r[15]}
 
     def set_status(self, fid: int, status: str, error: str | None = None, *, sha256: str | None = None,
                    etag: str | None = None, attempt: bool = False, started: float | None = None) -> None:
