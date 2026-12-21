@@ -300,8 +300,19 @@ def test_source_s3_outage_waits_then_resumes(tmp_path, s3_endpoint, s3, src_buck
         proxy.up = True
         t.join(180)
         res = box["res"]
-        assert res.status == "completed" and res.files_failed == 0, res
-        assert res.files_done == 20 and res.outages and res.outages[0]["kind"] == "source", res
+        j = J.Journal(job.journal_path, readonly=True)
+        try:
+            errors = [(r.relpath, r.error) for r in j.files_to_copy((J.FAILED,))]
+        finally:
+            j.close()
+        assert res.status == "completed" and res.files_failed == 0, (res, errors)
+        # un objet envoyé juste avant la coupure, mais pas encore vérifié, revient dans la file : au passage
+        # suivant il est reconnu identique sur la destination (non renvoyé)
+        assert res.files_done + res.files_skipped == 20, res
+        assert res.outages and res.outages[0]["kind"] == "source", res
+        for i in range(20):
+            got = s3.get_object(Bucket=bucket, Key=f"copie/f{i:02d}")["Body"].read()
+            assert got == data(150_000, i), i
     finally:
         proxy.close()
 

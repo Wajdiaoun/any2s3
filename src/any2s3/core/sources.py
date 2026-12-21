@@ -29,7 +29,7 @@ from .fsmeta import birth_time_ns
 from .health import SourceHealth, is_suspect, s3_check
 from .keys import Excluder, KeyError_, relpath_to_key
 from .scanner import ScanStats, SourceUnavailable, scan as scan_files
-from .transfer import READ_CHUNK, SourceChanged, describe, is_retriable, mtime_str
+from .transfer import READ_CHUNK, Interrupted, Requeued, SourceChanged, describe, is_retriable, mtime_str
 
 log = logging.getLogger(__name__)
 
@@ -233,9 +233,13 @@ class S3Handle:
             except SourceChanged:
                 raise
             except Exception as exc:  # noqa: BLE001
+                if is_retriable(exc) and self.src.in_outage():
+                    # coupure déjà constatée : l'objet retourne dans la file, sans épuiser ses essais
+                    raise Requeued() from exc
                 if not is_retriable(exc) or attempt == self.ATTEMPTS - 1:
                     self._fail(exc, what)
-                time.sleep(min(8.0, 0.5 * 2 ** attempt) * (0.5 + random.random() / 2))
+                if self.src.stop.wait(min(8.0, 0.5 * 2 ** attempt) * (0.5 + random.random() / 2)):
+                    raise Interrupted() from exc
         raise AssertionError("inaccessible")
 
     def _head(self) -> dict:
@@ -338,6 +342,9 @@ class S3Source:
         self._health_client = None
         self._lock = threading.Lock()
         self.health = S3Health(self)
+        # renseignés par la tâche : coupure en cours, arrêt demandé
+        self.in_outage = lambda: False
+        self.stop = threading.Event()
 
     def client(self):
         with self._lock:

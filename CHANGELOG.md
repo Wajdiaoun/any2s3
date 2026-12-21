@@ -15,6 +15,10 @@ Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/
   - bouton Tester : bucket source joignable, liste et lecture d'un objet, conseils en cas d'erreur.
 - Tableau de bord et suivi : libellé `s3://bucket/préfixe (adresse)` pour une source S3, « objets » et « dossiers » pendant la liste du bucket.
 
+### Corrigé
+- **Planning modifié pendant une copie : interface ralentie, jusqu'à ne plus répondre (504 via nginx).** Avec des plages horaires, l'heure de fin était recalculée minute par minute sur 60 jours à chaque rafraîchissement de l'écran (environ 0,1 s de calcul à chaque fois, beaucoup plus sur une petite VM chargée par la copie). Elle est maintenant calculée segment par segment du planning : même résultat, environ 5000 fois plus rapide.
+- Source S3 : pendant une coupure déjà constatée, un objet en cours de lecture retourne immédiatement dans la file au lieu d'épuiser ses essais.
+
 ### Changé
 - Le moteur lit la source à travers une interface commune (répertoire ou bucket S3) : d'autres sources pourront s'ajouter sans toucher à la reprise, à l'intégrité ni à l'interface. Comportement inchangé pour les répertoires.
 - Un profil exporté sans source S3 reste lisible par les versions 0.7 et antérieures.

@@ -307,6 +307,8 @@ class Job:
         cp = profile.copy_
         self.source = make_source(profile, self.store, max_connections=cp.workers * cp.part_concurrency + cp.workers + 8)
         self.source_health = self.source.health
+        if self.source.kind == "s3":
+            self.source.in_outage, self.source.stop = self.in_outage, self.stop
         self.outage: dict | None = None
         self.outages: list[dict] = []
         self._outage_lock = threading.Lock()

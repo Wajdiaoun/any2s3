@@ -295,3 +295,59 @@ def test_journal_rescan_logic(tmp_path):
     # lecture par lots
     assert [r.relpath for r in j.files_to_copy(batch=1)] == [b"b"]
     j.close()
+
+
+def _eta_minute_by_minute(sched, remaining, capacity, t):
+    """Référence : la simulation minute par minute des versions 0.7 et avant."""
+    from datetime import timedelta
+    left = float(remaining)
+    step = timedelta(seconds=60 - t.second - t.microsecond / 1e6)
+    end = t + timedelta(days=60)
+    while t < end:
+        rate = sched.rate_at(t)
+        eff = capacity if rate is None else min(rate, capacity)
+        secs = step.total_seconds()
+        if eff > 0:
+            if left <= eff * secs:
+                return t + timedelta(seconds=left / eff)
+            left -= eff * secs
+        t += step
+        step = timedelta(minutes=1)
+    return None
+
+
+def test_eta_by_segments_matches_minute_simulation_and_is_fast():
+    """Heure de fin d'un planning à plages : même résultat qu'en simulant chaque minute, sans en payer
+    le prix (calculée à chaque rafraîchissement de l'interface)."""
+    import random
+    import time as _t
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    from any2s3.profiles.model import Schedule as M
+    from any2s3.scheduler.windows import Schedule
+
+    rnd = random.Random(7)
+    days = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+    for _ in range(60):
+        wins = []
+        for _ in range(rnd.randint(1, 4)):
+            a, b = rnd.randint(0, 23), rnd.randint(0, 24)
+            wins.append({"days": rnd.sample(days, rnd.randint(1, 7)), "from": f"{a:02d}:30",
+                         "to": "24:00" if b == 24 else f"{b:02d}:00",
+                         "rate": rnd.choice(["pause", "1MB/s", "20MB/s", "unlimited"])})
+        sched = Schedule(M.model_validate({"timezone": "Europe/Paris", "windows": wins}), rnd.choice([None, 4e6]))
+        now = datetime(2026, 12, rnd.randint(1, 28), rnd.randint(0, 23), rnd.randint(0, 59), 17,
+                       tzinfo=ZoneInfo("Europe/Paris"))
+        remaining, capacity = rnd.choice([10**8, 10**11, 10**13]), rnd.choice([1e6, 1e8])
+        ref = _eta_minute_by_minute(sched, remaining, capacity, now)
+        got = sched.eta(remaining, capacity, now)
+        assert (ref is None) == (got is None), wins
+        if ref:
+            assert abs((ref - got).total_seconds()) < 1, wins
+
+    sched.eta(10**15, 5e7)
+    t0 = _t.perf_counter()
+    for _ in range(200):
+        sched.eta(10**15, 5e7)        # aucune fin dans les 60 jours : le pire cas
+    assert (_t.perf_counter() - t0) / 200 < 0.005

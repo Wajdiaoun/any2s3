@@ -60,12 +60,31 @@ class Schedule:
 
         return human_rate(self.rate_at())
 
+    def _week(self) -> list[tuple[int, int, float | None]]:
+        """Semaine découpée en segments de débit constant : (minute de début, minute de fin, débit),
+        minutes comptées depuis lundi 00:00. Calculé une fois : le planning se répète chaque semaine."""
+        if getattr(self, "_segments", None) is None:
+            monday = datetime(2024, 1, 1, tzinfo=self.tz)   # un lundi
+            segs: list[tuple[int, int, float | None]] = []
+            for m in range(7 * 1440):
+                rate = self._rate_at_week_minute(m, monday)
+                if segs and segs[-1][2] == rate and segs[-1][1] == m:
+                    segs[-1] = (segs[-1][0], m + 1, rate)
+                else:
+                    segs.append((m, m + 1, rate))
+            self._segments = segs
+        return self._segments
+
+    def _rate_at_week_minute(self, m: int, monday: datetime) -> float | None:
+        day, minute = divmod(m, 1440)
+        return self.rate_at(monday.replace(day=1 + day, hour=minute // 60, minute=minute % 60))
+
     def eta(self, remaining_bytes: int, capacity_bps: float, now: datetime | None = None,
             horizon_days: int = 60) -> datetime | None:
-        """Heure de fin en simulant les plages minute par minute.
+        """Heure de fin : la copie avance au débit min(plafond de la plage, capacité) dans chaque
+        segment du planning, segment après segment (quelques dizaines d'étapes par semaine).
 
-        capacity_bps : débit observé quand rien ne bride la copie. Dans chaque minute, le
-        débit retenu est min(plafond de la plage, capacité).
+        capacity_bps : débit observé quand rien ne bride la copie.
         """
         if remaining_bytes <= 0:
             return now or datetime.now(self.tz)
@@ -76,18 +95,24 @@ class Schedule:
             rate = self.default_rate
             eff = capacity_bps if rate is None else min(rate, capacity_bps)
             return t + timedelta(seconds=remaining_bytes / eff) if eff > 0 else None
+        segs = self._week()
+        week = 7 * 1440 * 60.0
+        # position dans la semaine, en secondes depuis lundi 00:00 (heure locale)
+        pos = (t.weekday() * 1440 + t.hour * 60 + t.minute) * 60.0 + t.second + t.microsecond / 1e6
         left = float(remaining_bytes)
-        # première minute partielle
-        step = timedelta(seconds=60 - t.second - t.microsecond / 1e6)
-        end = t + timedelta(days=horizon_days)
-        while t < end:
-            rate = self.rate_at(t)
+        elapsed, horizon = 0.0, horizon_days * 86400.0
+        i = next(k for k, (a, b, _r) in enumerate(segs) if a * 60 <= pos < b * 60)
+        while elapsed < horizon:
+            a, b, rate = segs[i]
+            span = b * 60.0 - pos
             eff = capacity_bps if rate is None else min(rate, capacity_bps)
-            secs = step.total_seconds()
             if eff > 0:
-                if left <= eff * secs:
-                    return t + timedelta(seconds=left / eff)
-                left -= eff * secs
-            t += step
-            step = timedelta(minutes=1)
+                if left <= eff * span:
+                    return t + timedelta(seconds=elapsed + left / eff)
+                left -= eff * span
+            elapsed += span
+            i += 1
+            if i == len(segs):
+                i = 0
+            pos = segs[i][0] * 60.0
         return None
