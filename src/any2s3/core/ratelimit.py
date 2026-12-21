@@ -125,13 +125,16 @@ class ThrottledReader(io.RawIOBase):
 
     def __init__(self, limiter: RateLimiter | None, *, data: bytes | memoryview | None = None,
                  path: bytes | str | None = None, offset: int = 0, length: int = 0,
-                 on_read=None):
+                 on_read=None, reader=None):
+        """reader : objet qui lit la source par plages (pread(taille, position)), par exemple un objet
+        d'une source S3 ouvert pour la copie ; il n'est pas fermé ici."""
         super().__init__()
         self._limiter = limiter
         self._data = memoryview(data) if data is not None else None
         self._length = len(self._data) if self._data is not None else length
         self._offset = offset
         self._fd = os.open(path, os.O_RDONLY) if path is not None else None
+        self._reader = reader
         self._pos = 0
         self._on_read = on_read
         self._high = 0
@@ -166,10 +169,16 @@ class ThrottledReader(io.RawIOBase):
         if size is None or size < 0 or size > remaining:
             size = remaining
         size = min(size, self.CHUNK) if self._limiter and self._limiter.rate else size
+        if self._reader is not None:
+            size = min(size, 8 * 1024 * 1024)   # lecture distante : par morceaux, jamais toute la part
         if self._limiter:
             self._limiter.consume(size)
         if self._data is not None:
             chunk = self._data[self._pos:self._pos + size].tobytes()
+        elif self._reader is not None:
+            chunk = self._reader.pread(size, self._offset + self._pos)
+            if len(chunk) != size:
+                raise IOError("source raccourcie pendant l'envoi")
         else:
             chunk = os.pread(self._fd, size, self._offset + self._pos)
             if len(chunk) != size:

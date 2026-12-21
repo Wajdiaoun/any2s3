@@ -157,6 +157,10 @@ class Journal:
             self._db.execute("INSERT INTO meta(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                              (key, value))
 
+    def del_meta(self, key: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM meta WHERE key=?", (key,))
+
     # --- scan ----------------------------------------------------------------
     def new_scan_id(self) -> int:
         current = int(self.get_meta("scan_id") or 0) + 1
@@ -346,6 +350,8 @@ class Journal:
         with self._lock:
             self._db.execute("DELETE FROM uploads WHERE file_id=?", (fid,))
             self._db.execute("DELETE FROM parts WHERE file_id=?", (fid,))
+            # version de l'objet source (source S3) notée au début de l'upload
+            self._db.execute("DELETE FROM meta WHERE key=?", (f"srcver:{fid}",))
 
     def all_uploads(self) -> list[tuple[int, str, str | None]]:
         """(file_id, upload_id, key) de tous les uploads multipart encore ouverts."""

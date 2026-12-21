@@ -10,7 +10,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 import boto3
 from botocore.config import Config
 
-from ..profiles.model import Profile
+from ..profiles.model import Profile, S3Location
 from ..secrets import SecretStore, resolve_proxy_credentials, resolve_s3_credentials
 
 log = logging.getLogger(__name__)
@@ -57,11 +57,13 @@ def _proxy_url(url: str, creds: tuple[str, str] | None) -> str:
     return urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
 
-def proxy_for(profile: Profile, store: SecretStore) -> str | None:
+def proxy_for(profile: Profile, store: SecretStore, location: S3Location | None = None) -> str | None:
+    """Proxy à utiliser pour joindre `location` (la destination par défaut, ou une source S3)."""
     net = profile.network
     if not net.proxy:
         return None
-    endpoint = profile.destination.endpoint or f"https://s3.{profile.destination.region}.amazonaws.com"
+    loc = location or profile.destination
+    endpoint = loc.endpoint or f"https://s3.{loc.region}.amazonaws.com"
     host = urlsplit(endpoint).hostname or ""
     if host_bypasses_proxy(host, net.no_proxy):
         log.info("endpoint %s dans no_proxy : connexion directe", host)
@@ -71,10 +73,11 @@ def proxy_for(profile: Profile, store: SecretStore) -> str | None:
 
 def make_client(profile: Profile, store: SecretStore, *, max_connections: int | None = None,
                 connect_timeout: float | None = None, read_timeout: float | None = None,
-                max_attempts: int | None = None):
-    """Client S3 du profil. Les délais et essais peuvent être raccourcis (test de connexion)."""
-    dest, net, cp = profile.destination, profile.network, profile.copy_
-    proxy = proxy_for(profile, store)
+                max_attempts: int | None = None, location: S3Location | None = None):
+    """Client S3 du profil, vers la destination (par défaut) ou vers `location` (source S3).
+    Les délais et essais peuvent être raccourcis (test de connexion)."""
+    dest, net, cp = (location or profile.destination), profile.network, profile.copy_
+    proxy = proxy_for(profile, store, dest)
     kwargs = dict(
         region_name=dest.region,
         connect_timeout=connect_timeout or net.connect_timeout,

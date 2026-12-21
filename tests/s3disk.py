@@ -3,7 +3,8 @@
 moto garde chaque objet en mémoire (un objet de 6 Gio ne tient pas dans une petite
 machine de test). Ce serveur écrit tout en flux sur disque et implémente le
 strict nécessaire à any2s3 : PutObject, multipart complet (avec ListParts),
-HeadObject, GetObject, DeleteObject, ListObjectsV2, ListMultipartUploads.
+HeadObject, GetObject (avec Range et If-Match), DeleteObject, ListObjectsV2 (paginée),
+ListMultipartUploads. Il sert aussi de source S3 dans les tests.
 Il vérifie Content-MD5 comme S3 et calcule les ETag comme S3. Aucune
 authentification : réservé aux tests.
 """
@@ -18,6 +19,8 @@ import re
 import shutil
 import threading
 import uuid
+from datetime import datetime, timezone
+from email.utils import formatdate
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -122,7 +125,10 @@ class _Handler(BaseHTTPRequestHandler):
         return md5.hexdigest(), total
 
     def _meta_headers(self) -> dict:
-        return {k.lower(): v for k, v in self.headers.items() if k.lower().startswith("x-amz-meta-")}
+        meta = {k.lower(): v for k, v in self.headers.items() if k.lower().startswith("x-amz-meta-")}
+        if self.headers.get("Content-Type"):
+            meta["content-type"] = self.headers["Content-Type"]
+        return meta
 
     # ------------------------------------------------------------ verbes
     def do_PUT(self):
@@ -222,22 +228,48 @@ class _Handler(BaseHTTPRequestHandler):
         if not meta_file.exists():
             return self._error(404, "NoSuchKey") if with_body else self._send(404)
         meta = json.loads(meta_file.read_text())
-        headers = {"ETag": f'"{meta["etag"]}"', **meta["meta"]}
-        if not with_body:
-            self.send_response(200)
-            for k, v in headers.items():
-                self.send_header(k, v)
-            self.send_header("Content-Length", str(meta["size"]))
-            self.end_headers()
-            return
-        self.send_response(200)
+        data_file = obj.with_suffix(".data")
+        user = dict(meta["meta"])
+        ctype = user.pop("content-type", "binary/octet-stream")
+        headers = {"ETag": f'"{meta["etag"]}"', "Last-Modified": formatdate(data_file.stat().st_mtime, usegmt=True),
+                   "Accept-Ranges": "bytes", **user}
+        if_match = self.headers.get("If-Match")
+        if if_match and if_match.strip().strip('"') not in (meta["etag"], "*"):
+            return self._error(412, "PreconditionFailed", "At least one of the pre-conditions you specified did not hold")
+        size = meta["size"]
+        start, end, code = 0, size - 1, 200
+        rng = self.headers.get("Range")
+        if rng:
+            m = re.fullmatch(r"bytes=(\d*)-(\d*)", rng.strip())
+            if not m or (not m.group(1) and not m.group(2)):
+                return self._error(416, "InvalidRange", "The requested range is not satisfiable")
+            if m.group(1):
+                start = int(m.group(1))
+                end = min(int(m.group(2)), size - 1) if m.group(2) else size - 1
+            else:   # bytes=-N : les N derniers octets
+                start, end = max(0, size - int(m.group(2))), size - 1
+            if start >= size or start > end:
+                return self._error(416, "InvalidRange", "The requested range is not satisfiable")
+            code = 206
+            headers["Content-Range"] = f"bytes {start}-{end}/{size}"
+        length = end - start + 1 if size else 0
+        self.send_response(code)
         for k, v in headers.items():
             self.send_header(k, v)
-        self.send_header("Content-Length", str(meta["size"]))
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Length", str(length if with_body else size))
+        self.send_header("Content-Type", ctype)
         self.end_headers()
-        with open(obj.with_suffix(".data"), "rb") as fh:
-            shutil.copyfileobj(fh, self.wfile, CHUNK)
+        if not with_body:
+            return
+        with open(data_file, "rb") as fh:
+            fh.seek(start)
+            left = length
+            while left > 0:
+                chunk = fh.read(min(CHUNK, left))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                left -= len(chunk)
 
     def do_HEAD(self):
         self._head_or_get(False)
@@ -293,18 +325,27 @@ class _Handler(BaseHTTPRequestHandler):
         if not self.store.bucket(b).exists():
             return self._error(404, "NoSuchBucket")
         prefix = q.get("prefix", "")
+        after = q.get("continuation-token") or q.get("start-after") or ""
         items = []
         for m in (self.store.bucket(b) / "objects").glob("*.json"):
             meta = json.loads(m.read_text())
-            if meta["key"].startswith(prefix):
+            if meta["key"].startswith(prefix) and meta["key"] > after:
+                try:
+                    meta["mtime"] = m.with_suffix(".data").stat().st_mtime
+                except FileNotFoundError:
+                    continue
                 items.append(meta)
         items.sort(key=lambda m: m["key"])
         maxk = int(q.get("max-keys", 1000) or 1000)
+        page, more = items[:maxk], len(items) > maxk
         xml = [f'<?xml version="1.0" encoding="UTF-8"?><ListBucketResult {NS}><Name>{b}</Name>'
-               f"<Prefix>{escape(prefix)}</Prefix><KeyCount>{min(len(items), maxk)}</KeyCount>"
-               f"<MaxKeys>{maxk}</MaxKeys><IsTruncated>false</IsTruncated>"]
-        for m in items[:maxk]:
-            xml.append(f'<Contents><Key>{escape(m["key"])}</Key><Size>{m["size"]}</Size>'
-                       f'<ETag>"{m["etag"]}"</ETag></Contents>')
+               f"<Prefix>{escape(prefix)}</Prefix><KeyCount>{len(page)}</KeyCount>"
+               f"<MaxKeys>{maxk}</MaxKeys><IsTruncated>{'true' if more else 'false'}</IsTruncated>"]
+        if more:
+            xml.append(f"<NextContinuationToken>{escape(page[-1]['key'])}</NextContinuationToken>")
+        for m in page:
+            lm = datetime.fromtimestamp(m["mtime"], timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+            xml.append(f'<Contents><Key>{escape(m["key"])}</Key><LastModified>{lm}</LastModified>'
+                       f'<Size>{m["size"]}</Size><ETag>"{m["etag"]}"</ETag><StorageClass>STANDARD</StorageClass></Contents>')
         xml.append("</ListBucketResult>")
         self._send(200, "".join(xml).encode())

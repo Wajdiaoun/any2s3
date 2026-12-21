@@ -30,7 +30,14 @@ TEMPLATE = """\
 version: 1
 name: {name}
 source:
-  path: /mnt/nfs/projets
+  path: /mnt/nfs/projets    # répertoire de ce serveur : disque, partage NFS ou SMB monté
+  # Source S3 (un bucket vers un autre) : remplacer « path » et « follow_symlinks » par
+  #   type: s3
+  #   s3:
+  #     endpoint: https://ancien-s3.exemple.local
+  #     bucket: ancien-bucket
+  #     prefix: projets/
+  #     credentials: ref:s3-ancien   # lecture seule suffit (s3:ListBucket, s3:GetObject)
   follow_symlinks: false
   min_age: 15m              # ignore les fichiers modifiés il y a moins de 15 min
   exclude: ["*.tmp", ".snapshot"]

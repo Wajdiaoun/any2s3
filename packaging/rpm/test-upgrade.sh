@@ -194,6 +194,57 @@ for RID in $(api GET /api/jobs/$NAME/runs | json '" ".join(r["run_id"] for r in 
     echo "lancement $RID : $N lignes de journal"
 done
 
+step "source S3 : copie du bucket « migration » vers le bucket « copie » (paquet installé)"
+curl -sf -X PUT http://127.0.0.1:9000/copie >/dev/null
+PROFILE_S3=$(cat <<EOF
+version: 1
+name: s3-vers-s3
+source:
+  type: s3
+  s3:
+    endpoint: http://127.0.0.1:9000
+    bucket: migration
+    prefix: projets/
+    credentials: ref:s3-test
+destination:
+  endpoint: http://127.0.0.1:9000
+  bucket: copie
+  prefix: double/
+  credentials: ref:s3-test
+copy:
+  workers: 4
+  part_size: 5MiB
+  verify: sha256
+EOF
+)
+api POST /api/profiles/import "$(python3.11 -c 'import json,sys; print(json.dumps({"yaml": sys.argv[1]}))' "$PROFILE_S3")" >/dev/null
+api POST /api/jobs/s3-vers-s3/start '{}' >/dev/null
+for _ in $(seq 1 120); do
+    ST=$(api GET /api/jobs/s3-vers-s3)
+    [ "$(echo "$ST" | json 'd["running"]')" = False ] && [ -n "$(echo "$ST" | json 'd.get("run_id") or ""')" ] && break
+    sleep 1
+done
+echo "$ST" | json 'd["counts"]'
+D=$(echo "$ST" | json 'd["counts"].get("done",{}).get("files",0)')
+[ "$D" = "$NFILES" ] || fail "copie S3 → S3 incomplète ($D / $NFILES)"
+python3.11 - <<'PY'
+import os, sys
+from pathlib import Path
+sys.path.insert(0, "/w/tests")
+from s3disk import S3DiskServer
+st = S3DiskServer.__new__(S3DiskServer)
+st.root = Path("/srv/s3")
+n = 0
+for dirpath, _, files in os.walk("/srv/projets"):
+    for f in files:
+        rel = os.path.relpath(os.path.join(dirpath, f), "/srv/projets")
+        a = st.obj("migration", "projets/" + rel).with_suffix(".data").read_bytes()
+        b = st.obj("copie", "double/" + rel).with_suffix(".data").read_bytes()
+        assert a == b == open(os.path.join(dirpath, f), "rb").read(), rel
+        n += 1
+print(f"{n} objets copiés de bucket à bucket, identiques à la source")
+PY
+
 step "mise à jour any2s3 → any2s3 (réinstallation du même paquet) : rien ne bouge"
 dnf reinstall -y -q "$NEW_RPM"
 systemctl is-active any2s3

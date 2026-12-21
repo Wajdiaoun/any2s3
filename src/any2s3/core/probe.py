@@ -125,6 +125,8 @@ class Probe:
         self.on_change = on_change
         self.steps = [Step(i, label) for i, label in STEPS]
         self._by_id = {s.id: s for s in self.steps}
+        if profile.source.type == "s3":
+            self._by_id["source"].label = "Source : bucket S3 lisible"
         self._lock = threading.Lock()
         self.started = time.time()
         self.finished: float | None = None
@@ -217,6 +219,8 @@ class Probe:
 
     # ------------------------------------------------------------------ source
     def _check_source(self):
+        if self.profile.source.type == "s3":
+            return self._check_source_s3()
         path = self.profile.source.path
 
         def look():
@@ -253,6 +257,59 @@ class Probe:
         if n == 0:
             return "warn", detail, "Répertoire vide : il n'y a rien à copier (mauvais chemin, ou partage non monté ?)."
         return "ok", detail
+
+    def _check_source_s3(self):
+        """Bucket source : joignable, listable, et un objet lisible (droits s3:ListBucket et s3:GetObject)."""
+        from .s3client import make_client
+
+        loc = self.profile.source.s3
+        where = loc.endpoint or f"AWS {loc.region}"
+        if loc.endpoint:
+            host = urlsplit(loc.endpoint).hostname or ""
+            if urlsplit(loc.endpoint).scheme not in ("http", "https") or not host:
+                raise StepFailed(f"adresse du S3 source invalide : {loc.endpoint}",
+                                 "Forme attendue : https://s3.exemple.local ou http://10.0.0.5:9000")
+        try:
+            client = make_client(self.profile, self.store, location=loc, max_connections=2,
+                                 connect_timeout=NET_TIMEOUT, read_timeout=15, max_attempts=1)
+        except (KeyError, ValueError) as exc:
+            raise StepFailed(f"identifiants de la source : {str(exc).strip(chr(39) + chr(34))}",
+                             "Créer le secret dans Administration › Secrets, ou en choisir un autre dans le champ "
+                             "« Identifiants » de la source.")
+
+        def look():
+            resp = client.list_objects_v2(Bucket=loc.bucket, Prefix=loc.prefix, MaxKeys=1000)
+            objs = [o for o in resp.get("Contents", []) or [] if not o["Key"].endswith("/")]
+            sample = None
+            if objs:
+                o = objs[0]
+                if o.get("Size"):
+                    client.get_object(Bucket=loc.bucket, Key=o["Key"], Range="bytes=0-0")["Body"].close()
+                else:
+                    client.head_object(Bucket=loc.bucket, Key=o["Key"])
+                sample = o["Key"]
+            return len(objs), bool(resp.get("IsTruncated")), sample
+
+        try:
+            n, more, sample = _with_timeout(look, NET_TIMEOUT * 2 + 15)
+        except TimeoutError:
+            raise StepFailed(f"le S3 source ({where}) ne répond pas",
+                             "Vérifier l'adresse et le port, et depuis ce serveur : curl -v <adresse>. "
+                             "Un proxy est-il nécessaire pour le joindre ?")
+        except Exception as exc:  # noqa: BLE001
+            code = _error_code(exc)
+            if not code:
+                raise StepFailed(f"S3 source injoignable ({where}) : {describe(exc)}",
+                                 "Vérifier l'adresse, le port et le pare-feu depuis ce serveur (curl -v <adresse>), "
+                                 "et le proxy si le S3 source est derrière un proxy.")
+            failed = self._s3_error(exc, "lire le bucket source", bucket=loc.bucket)
+            raise StepFailed(f"source : {failed.detail}", failed.hint)
+        what = f"sous « {loc.prefix} »" if loc.prefix else "dans le bucket"
+        if n == 0:
+            return "warn", f"« {loc.bucket} » ({where}) accessible, mais aucun objet {what}", \
+                "Rien à copier : vérifier le bucket et le préfixe de la source."
+        count = "plus de 1 000 objets" if more else f"{n} objet(s)"
+        return "ok", f"« {loc.bucket} » ({where}) · {count} {what} · lecture vérifiée sur « {sample} »"
 
     # ------------------------------------------------------------------ adresse
     def _check_endpoint(self):
@@ -586,9 +643,9 @@ class Probe:
 
     _bucket_fatal = False
 
-    def _s3_error(self, exc: Exception, action: str) -> StepFailed:
+    def _s3_error(self, exc: Exception, action: str, bucket: str | None = None) -> StepFailed:
         code = _error_code(exc)
-        bucket = self.profile.destination.bucket
+        bucket = bucket or self.profile.destination.bucket
         hints = {
             "NoSuchBucket": (f"le bucket « {bucket} » n'existe pas sur ce stockage",
                              "Créer le bucket, ou corriger son nom (sensible à la casse)."),

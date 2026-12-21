@@ -6,9 +6,9 @@
 
 > **any2s3 s'appelait nfs2s3** jusqu'à la version 0.6. Le nouveau nom annonce la suite : d'autres types de sources que NFS (SMB/CIFS, S3 vers S3). Une installation nfs2s3 se met à jour en installant simplement le RPM any2s3 (voir [Mise à jour depuis nfs2s3](#mise-à-jour-depuis-nfs2s3)) ; la commande `nfs2s3`, le service `nfs2s3`, les variables `NFS2S3_*` et les anciens chemins continuent de fonctionner.
 
-Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (Scality RING / ARTESCA, MinIO, AWS…) **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
+Migre des données vers un stockage S3 (Scality RING / ARTESCA, MinIO, Ceph, AWS…), depuis des fichiers (NFS, SMB monté, disque local) ou **depuis un autre S3** (d'un bucket ou d'un fournisseur à un autre), **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.8 : source S3 (bucket vers bucket). Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -95,6 +95,34 @@ Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :
 Seule différence visible : l'interface demande de se reconnecter une fois (cookie de session renommé).
 
 Sans RPM : `pip install "any2s3[web] @ git+https://github.com/Wajdiaoun/any2s3"` dans un environnement Python 3.11 ou 3.12.
+
+## Source S3 (d'un bucket à un autre)
+
+Une source peut être un bucket S3 au lieu d'un répertoire : changer de fournisseur (AWS vers Scality, MinIO vers Scality…), regrouper des buckets, rapatrier des données du cloud. Dans l'interface : **Type de source › Stockage S3** ; dans un profil :
+
+```yaml
+source:
+  type: s3
+  s3:
+    endpoint: https://ancien-s3.exemple.local   # vide : AWS
+    bucket: ancien-bucket
+    prefix: projets/                            # ce qui est sous ce préfixe va sous le préfixe de la destination
+    credentials: ref:s3-ancien                  # lecture seule suffit : s3:ListBucket et s3:GetObject
+  exclude: ["*.tmp", ".snapshot"]
+```
+
+Les garanties sont les mêmes que pour des fichiers :
+
+- **intégrité** : chaque morceau est lu par plage d'octets avec `If-Match` sur l'ETag de l'objet source, envoyé avec son `Content-MD5`, et le SHA-256 complet est vérifié sur la destination. Un objet remplacé pendant sa copie n'est jamais validé (l'envoi est annulé) et il est recopié au lancement suivant ;
+- **reprise** à la part près après un arrêt ou un plantage, sans jamais mélanger les parts de deux versions d'un objet ;
+- **relance** : seuls les objets nouveaux ou modifiés sont copiés (date et ETag de l'objet source, donc un objet réécrit dans la même seconde avec la même taille est aussi détecté). Une copie déjà présente et identique est reconnue même sans le suivi ;
+- **métadonnées** : celles de l'objet source (`x-amz-meta-*`) et son type de contenu sont gardés. La date d'origine reste celle que l'objet portait (`x-amz-meta-mtime`, posée par rclone ou any2s3 lors d'une première migration depuis des fichiers), sinon sa date sur le S3 source. La copie porte aussi `x-amz-meta-src-etag` et `x-amz-meta-src-lastmodified` ;
+- **coupure du S3 source** : même comportement que pour une source NFS (attendre puis reprendre seul, ou s'arrêter), sans compter d'échec. Un objet supprimé entre le scan et sa copie est un échec ordinaire de cet objet ;
+- les « dossiers » créés par une console S3 (clés vides terminées par `/`) sont ignorés. Les objets archivés (GLACIER, DEEP_ARCHIVE) sont signalés comme à restaurer avant la copie.
+
+Les données passent par le serveur any2s3 (lues sur la source, envoyées à la destination), y compris quand les deux buckets sont sur le même stockage : c'est ce qui permet le contrôle d'intégrité, le planning et la limite de débit. Le bouton **Tester** vérifie aussi la source : bucket joignable, liste et lecture d'un objet.
+
+Les partages **SMB/CIFS** se copient déjà comme un répertoire, une fois montés sur le serveur (`mount -t cifs`).
 
 ## Coupures et reprise
 

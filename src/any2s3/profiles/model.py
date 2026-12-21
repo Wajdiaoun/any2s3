@@ -59,31 +59,13 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
 
-class Source(_Strict):
-    path: str
-    follow_symlinks: bool = False
-    min_age: Optional[str] = None
-    exclude: List[str] = Field(default_factory=list)
-
-    @field_validator("min_age")
-    @classmethod
-    def _check_age(cls, v):
-        if v is not None:
-            parse_duration(v)
-        return v
-
-    @property
-    def min_age_seconds(self) -> float:
-        return parse_duration(self.min_age) if self.min_age else 0.0
-
-
-class Destination(_Strict):
+class S3Location(_Strict):
+    """Un emplacement S3 : adresse, bucket, préfixe et identifiants (destination, ou source S3)."""
     endpoint: Optional[str] = None
     region: str = "us-east-1"
     bucket: str
     prefix: str = ""
     credentials: Optional[str] = None  # "ref:<nom>", "env" ou absent (chaîne boto3 par défaut)
-    storage_class: Optional[str] = None
     addressing_style: Literal["path", "virtual", "auto"] = "path"
     verify_tls: bool = True
     ca_bundle: Optional[str] = None
@@ -109,6 +91,62 @@ class Destination(_Strict):
         if v is not None and v != "env" and not v.startswith("ref:"):
             raise ValueError("credentials doit valoir 'env', 'ref:<nom>' ou être absent")
         return v
+
+    @property
+    def url(self) -> str:
+        """s3://bucket/préfixe (adresse) : pour l'affichage et pour reconnaître un changement de cible."""
+        where = self.endpoint or f"AWS {self.region}"
+        return f"s3://{self.bucket}/{self.prefix} ({where})"
+
+
+SOURCE_TYPES = ("files", "s3")
+
+
+class Source(_Strict):
+    """Source d'une copie.
+
+    type « files » (défaut) : un répertoire de ce serveur (disque local, ou partage NFS / SMB monté).
+    type « s3 » : un bucket S3 (Scality, MinIO, Ceph, AWS…), décrit dans `s3`.
+    """
+    type: Literal["files", "s3"] = "files"
+    path: Optional[str] = None
+    s3: Optional[S3Location] = None
+    follow_symlinks: bool = False
+    min_age: Optional[str] = None
+    exclude: List[str] = Field(default_factory=list)
+
+    @field_validator("min_age")
+    @classmethod
+    def _check_age(cls, v):
+        if v is not None:
+            parse_duration(v)
+        return v
+
+    @model_validator(mode="after")
+    def _check_type(self):
+        if self.type == "files":
+            if not self.path:
+                raise ValueError("source.path : répertoire source obligatoire (source de type « files »)")
+            self.s3 = None
+        else:
+            if self.s3 is None:
+                raise ValueError("source.s3 : bucket source obligatoire (source de type « s3 »)")
+            self.path = None
+            self.follow_symlinks = False
+        return self
+
+    @property
+    def min_age_seconds(self) -> float:
+        return parse_duration(self.min_age) if self.min_age else 0.0
+
+    @property
+    def label(self) -> str:
+        """Ce qui est copié, en une ligne : le répertoire, ou s3://bucket/préfixe (adresse)."""
+        return self.path if self.type == "files" else self.s3.url  # type: ignore[union-attr]
+
+
+class Destination(S3Location):
+    storage_class: Optional[str] = None
 
 
 class Network(_Strict):
@@ -303,6 +341,11 @@ class Profile(_Strict):
 
     def to_yaml(self) -> str:
         data = self.model_dump(by_alias=True, exclude_none=True)
+        if data["source"].get("type") == "files":
+            # valeur par défaut : non écrite, pour que le profil reste lisible par les versions 0.7 et avant
+            del data["source"]["type"]
+        elif data["source"].get("type") == "s3":
+            data["source"].pop("follow_symlinks", None)
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, default_flow_style=False)
 
     def save(self, path: str | Path) -> None:

@@ -312,3 +312,70 @@ def test_source_outage_from_ui(live_server):
         shot(page, "11-coupure-bilan")
         assert not errors, errors
         browser.close()
+
+
+def test_s3_source_from_ui(live_server, s3):
+    """Profil « bucket S3 → bucket S3 » saisi dans le formulaire, testé, lancé, suivi."""
+    base, _src, endpoint, bucket = live_server
+    source_bucket = f"ancien-{int(time.time() * 1000) % 10**8}"
+    s3.create_bucket(Bucket=source_bucket)
+    for i in range(20):
+        s3.put_object(Bucket=source_bucket, Key=f"data/dossier {i % 4}/objet-{i:02d}.bin", Body=os.urandom(3000 + i))
+    s3.put_object(Bucket=source_bucket, Key="data/archives/gros.bin", Body=os.urandom(11 * 1024 * 1024),
+                  ContentType="application/zip", Metadata={"mtime": "1600000000.000000000"})
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
+        page.goto(base)
+        page.get_by_label("Utilisateur").fill("alice")
+        page.get_by_label("Mot de passe").fill(PWD)
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+
+        page.get_by_role("link", name="Nouvelle tâche").click()
+        page.get_by_label("Nom du profil").fill("depuis-s3")
+        page.get_by_role("radio", name="Stockage S3").check()
+        pw.expect(page.get_by_label("Répertoire source (sur ce serveur)")).to_have_count(0)
+        page.get_by_label("Endpoint du S3 source").fill(endpoint)
+        page.get_by_label("Bucket source").fill(source_bucket)
+        page.get_by_label("Préfixe source").fill("data")
+        page.get_by_label("Identifiants de la source").select_option("env")
+        page.get_by_label("Ignorer les objets modifiés depuis moins de").fill("")
+        page.get_by_label("Endpoint", exact=True).fill(endpoint)
+        page.get_by_label("Bucket", exact=True).fill(bucket)
+        page.get_by_label("Préfixe", exact=True).fill("depuis-s3/")
+        page.get_by_label("Identifiants", exact=True).select_option("env")
+        page.get_by_label("Taille de part").fill("5MiB")
+        page.get_by_role("button", name="Tester").click()
+        pw.expect(page.get_by_text("Tout est prêt", exact=False)).to_be_visible(timeout=20000)
+        first = page.locator("ul.probe li").first
+        pw.expect(first).to_contain_text("Source : bucket S3 lisible")
+        pw.expect(first).to_contain_text("lecture vérifiée")
+        shot(page, "12-profil-source-s3")
+
+        # le profil enregistré est bien une source S3, relu tel quel
+        page.reload()
+        pw.expect(page.get_by_role("radio", name="Stockage S3")).to_be_checked()
+        pw.expect(page.get_by_label("Bucket source")).to_have_value(source_bucket)
+        pw.expect(page.get_by_label("Préfixe source")).to_have_value("data/")
+
+        page.goto(f"{base}/jobs/depuis-s3")
+        pw.expect(page.get_by_text(f"s3://{source_bucket}/data/", exact=False).first).to_be_visible()
+        page.get_by_role("button", name="Lancer").click()
+        pw.expect(page.locator(".status").first).to_have_text("Terminée", timeout=60000)
+        pw.expect(page.get_by_text("21 (", exact=False).first).to_be_visible()
+        page.get_by_role("tab", name="Fichiers").click()
+        pw.expect(page.get_by_role("row", name="archives/gros.bin")).to_contain_text("copié")
+        shot(page, "13-tache-source-s3")
+        objs = s3.list_objects_v2(Bucket=bucket, Prefix="depuis-s3/")["Contents"]
+        assert len(objs) == 21
+        head = s3.head_object(Bucket=bucket, Key="depuis-s3/archives/gros.bin")
+        assert head["ContentType"] == "application/zip" and head["Metadata"]["mtime"] == "1600000000.000000000"
+
+        page.goto(f"{base}/profiles")
+        pw.expect(page.get_by_role("row", name="depuis-s3")).to_contain_text(f"s3://{source_bucket}/data/")
+        assert not errors, errors
+        browser.close()

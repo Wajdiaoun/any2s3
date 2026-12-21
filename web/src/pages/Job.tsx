@@ -3,7 +3,7 @@ import { Link, useParams } from "react-router-dom";
 import { api, ApiError, FileRow, JobState, LogResult, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
 import { can, useMe } from "../App";
 import { Bar, fmtCounts, Icon, Modal, Status, Tabs, ThroughputChart, usePoll, useToast } from "../components/ui";
-import { ago, clock, dateTime, dur, FILE_STATUS, int, limit, LOG_LEVELS, pct, perSec, size, speed, STATUS, when } from "../format";
+import { ago, clock, dateTime, dur, FILE_STATUS, int, limit, LOG_LEVELS, pct, perSec, size, sourceLabel, speed, STATUS, when } from "../format";
 
 type Tab = "suivi" | "fichiers" | "journal" | "historique";
 
@@ -95,7 +95,7 @@ export default function JobPage() {
 
       {tab === "suivi" && (
         <>
-          {running ? <LiveView st={st} /> : <LastRun st={st} />}
+          {running ? <LiveView st={st} s3src={profile?.source?.type === "s3"} /> : <LastRun st={st} />}
           <div className="row">
             <div className="col-2">
               <section className="card flush" aria-labelledby="h-echecs">
@@ -226,7 +226,7 @@ function Stepper({ st }: { st: JobState }) {
   );
 }
 
-function whatNow(st: JobState): ReactNode {
+function whatNow(st: JobState, s3src = false): ReactNode {
   const sc = st.scan;
   switch (st.phase) {
     case "init":
@@ -234,7 +234,7 @@ function whatNow(st: JobState): ReactNode {
       return st.quick_resume ? "Reprise rapide : la liste du dernier scan complet est reprise, sans re-parcourir la source…" : "Connexion au S3 et vérification des identifiants…";
     case "scan":
       return sc ? (
-        <>Parcours de la source : <strong>{int(sc.files)} fichiers ({size(sc.bytes)})</strong> trouvés dans {int(sc.dirs)} répertoires
+        <>{s3src ? "Liste du bucket source" : "Parcours de la source"} : <strong>{int(sc.files)} {s3src ? "objets" : "fichiers"} ({size(sc.bytes)})</strong> trouvés dans {int(sc.dirs)} {s3src ? "dossiers" : "répertoires"}
           {sc.seconds > 1 ? ` · ${perSec(sc.files / sc.seconds).replace("fichiers/s", "fichiers trouvés/s")}` : ""}
           {sc.excluded ? ` · ${int(sc.excluded)} exclus` : ""}{sc.deferred ? ` · ${int(sc.deferred)} reportés (trop récents)` : ""}
           {sc.current && <div className="mono muted" style={{ marginTop: 4, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>dans {sc.current}</div>}
@@ -257,7 +257,7 @@ function whatNow(st: JobState): ReactNode {
   }
 }
 
-function LiveView({ st }: { st: JobState }) {
+function LiveView({ st, s3src = false }: { st: JobState; s3src?: boolean }) {
   const copying = st.phase === "copy" || st.phase === "finishing";
   const p100 = pct(st.progress_bytes, st.total_bytes);
   const finished = (st.files_done || 0) + (st.files_skipped || 0);
@@ -276,7 +276,7 @@ function LiveView({ st }: { st: JobState }) {
           </div>
         </div>
         <Bar value={copying ? p100 : 0} big />
-        <div role="status" style={{ fontSize: 14 }}>{whatNow(st)}</div>
+        <div role="status" style={{ fontSize: 14 }}>{whatNow(st, s3src)}</div>
         {copying && (
           <div className="kpis">
             <div><div className="muted">Volume</div><div className="v">{size(st.progress_bytes)} / {size(st.total_bytes)}</div><div className="s">reste {size(Math.max(0, (st.total_bytes || 0) - (st.progress_bytes || 0)))}</div></div>
@@ -383,7 +383,7 @@ function Settings({ name, profile, st, op }: { name: string; profile: ProfileDat
         {op && !st.running && <Link to={`/profiles/${name}/edit`} style={{ fontSize: 13, fontWeight: 600 }}>Modifier</Link>}
       </div>
       <dl className="grid-2" style={{ margin: 0, fontSize: 13, gap: "12px 16px" }}>
-        <div><dt className="muted">Source</dt><dd className="mono" style={{ margin: "2px 0 0", wordBreak: "break-all" }}>{profile.source.path}</dd></div>
+        <div><dt className="muted">Source</dt><dd className="mono" style={{ margin: "2px 0 0", wordBreak: "break-all" }}>{sourceLabel(profile.source)}</dd></div>
         <div><dt className="muted">Destination</dt><dd className="mono" style={{ margin: "2px 0 0", wordBreak: "break-all" }}>{profile.destination.bucket}/{profile.destination.prefix}</dd></div>
         <div><dt className="muted">Vérification</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}>{{ none: "aucune", size: "taille", sha256: "SHA-256", download: "relecture complète" }[profile.copy?.verify || "sha256"]}</dd></div>
         <div><dt className="muted">Parallélisme</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}>{profile.copy?.workers ?? 8} fichiers × {profile.copy?.part_concurrency ?? 4} parts</dd></div>

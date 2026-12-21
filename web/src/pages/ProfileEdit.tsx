@@ -35,9 +35,19 @@ function clean(p: ProfileData): ProfileData {
     }
     return out;
   };
+  // une seule sorte de source : les champs de l'autre sorte ne sont pas envoyés
+  const src = strip(p.source) as ProfileData["source"];
+  if (src.type === "s3") {
+    delete src.path;
+    delete src.follow_symlinks;
+    src.s3 = strip(p.source.s3 as Record<string, unknown> | undefined) as unknown as ProfileData["source"]["s3"];
+  } else {
+    delete src.s3;
+    delete src.type;   // « files » : valeur par défaut
+  }
   return {
     ...p,
-    source: strip(p.source) as ProfileData["source"],
+    source: src,
     destination: strip(p.destination) as ProfileData["destination"],
     network: strip(p.network) as ProfileData["network"],
     copy: strip(p.copy) as ProfileData["copy"],
@@ -107,6 +117,11 @@ export default function ProfileEdit() {
     return x === undefined || x === null ? "" : String(x);
   };
   const set = (path: Path) => (e: { target: { value: string } }) => setP((cur) => setIn(cur, path, e.target.value));
+  // source S3 : champs sur trois niveaux (source.s3.bucket…)
+  const s3v = (k: string): string => String((p.source.s3 as Record<string, unknown> | undefined)?.[k] ?? "");
+  const setS3 = (k: string) => (e: { target: { value: string } }) =>
+    setP((cur) => ({ ...cur, source: { ...cur.source, s3: { bucket: "", ...cur.source.s3, [k]: e.target.value } } }));
+  const s3src = p.source.type === "s3";
   const setNum = (path: Path) => (e: { target: { value: string } }) => setP((cur) => setIn(cur, path, e.target.value === "" ? undefined : Number(e.target.value)));
   const err = (loc: string): ReactNode => errors[loc] ? <div className="error-text">{errors[loc]}</div> : null;
 
@@ -198,16 +213,47 @@ export default function ProfileEdit() {
           )}
           <section className="card" aria-labelledby="h-src">
             <h2 id="h-src">1. Source</h2>
-            <div className="field">
-              <label htmlFor="src">Répertoire source (sur ce serveur)</label>
-              <div className="inline"><input id="src" className="mono" value={v("source.path")} onChange={set("source.path")} placeholder="/mnt/nfs/projets" /><button type="button" className="btn" style={{ flex: "none" }} onClick={() => setPicker(true)}>Parcourir</button></div>
-              <div className="hint">Montage NFS en lecture seule recommandé : ro,hard,nconnect=8</div>{err("source.path")}
-            </div>
-            <div className="grid-2">
-              <div className="field"><label htmlFor="age">Ignorer les fichiers modifiés depuis moins de</label><input id="age" value={v("source.min_age")} onChange={set("source.min_age")} placeholder="15m" /><div className="hint">Exemples : 30s, 15m, 1h. Vide : aucun délai.</div>{err("source.min_age")}</div>
-              <div className="field"><label htmlFor="links">Liens symboliques</label>
-                <select id="links" value={p.source.follow_symlinks ? "1" : "0"} onChange={(e) => setP(setIn(p, "source.follow_symlinks", e.target.value === "1"))}><option value="0">Ignorer et signaler</option><option value="1">Suivre</option></select>
+            <fieldset style={{ border: 0, margin: "0 0 14px", padding: 0 }}>
+              <legend className="label">Type de source</legend>
+              <div className="choices" style={{ gridTemplateColumns: "repeat(2, minmax(0, 1fr))" }}>
+                {([["files", "Répertoire de ce serveur", "disque, partage NFS ou SMB monté"], ["s3", "Stockage S3", "Scality, MinIO, Ceph, AWS… vers un autre S3"]] as const).map(([k, t, sub]) => (
+                  <label key={k} className={(p.source.type || "files") === k ? "choice on" : "choice"}>
+                    <span><input type="radio" name="srctype" value={k} checked={(p.source.type || "files") === k}
+                      onChange={() => setP((cur) => ({ ...cur, source: { ...cur.source, type: k, ...(k === "s3" && !cur.source.s3 ? { s3: { bucket: "", region: "us-east-1" } } : {}) } }))}
+                      style={{ marginRight: 6 }} />{t}</span><small>{sub}</small>
+                  </label>
+                ))}
               </div>
+            </fieldset>
+            {!s3src && (
+              <div className="field">
+                <label htmlFor="src">Répertoire source (sur ce serveur)</label>
+                <div className="inline"><input id="src" className="mono" value={v("source.path")} onChange={set("source.path")} placeholder="/mnt/nfs/projets" /><button type="button" className="btn" style={{ flex: "none" }} onClick={() => setPicker(true)}>Parcourir</button></div>
+                <div className="hint">Montage NFS en lecture seule recommandé : ro,hard,nconnect=8. Un partage SMB/CIFS se monte de la même façon (mount -t cifs).</div>{err("source.path")}{err("source")}
+              </div>
+            )}
+            {s3src && (
+              <>
+                <div className="field"><label htmlFor="sep">Endpoint du S3 source</label><input id="sep" value={s3v("endpoint")} onChange={setS3("endpoint")} placeholder="https://ancien-s3.exemple.local (vide : AWS)" />{err("source.s3.endpoint")}{err("source")}</div>
+                <div className="grid-2">
+                  <div className="field"><label htmlFor="sbk">Bucket source</label><input id="sbk" value={s3v("bucket")} onChange={setS3("bucket")} />{err("source.s3.bucket")}</div>
+                  <div className="field"><label htmlFor="spf">Préfixe source</label><input id="spf" value={s3v("prefix")} onChange={setS3("prefix")} placeholder="(tout le bucket)" /><div className="hint">Ce qui est sous ce préfixe est copié sous le préfixe de la destination.</div></div>
+                  <div className="field"><label htmlFor="scred">Identifiants de la source</label>
+                    <select id="scred" value={s3v("credentials")} onChange={setS3("credentials")}>{credOptions.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</select>
+                    <div className="hint">Lecture seule suffit : s3:ListBucket et s3:GetObject.</div>{err("source.s3.credentials")}
+                  </div>
+                  <div className="field"><label htmlFor="srg">Région</label><input id="srg" value={s3v("region")} onChange={setS3("region")} /></div>
+                  <div className="field"><label htmlFor="sca">Certificat de CA interne</label><input id="sca" className="mono" value={s3v("ca_bundle")} onChange={setS3("ca_bundle")} placeholder="/etc/pki/tls/certs/ca-interne.pem" /></div>
+                </div>
+              </>
+            )}
+            <div className="grid-2">
+              <div className="field"><label htmlFor="age">Ignorer les {s3src ? "objets" : "fichiers"} modifiés depuis moins de</label><input id="age" value={v("source.min_age")} onChange={set("source.min_age")} placeholder="15m" /><div className="hint">Exemples : 30s, 15m, 1h. Vide : aucun délai.</div>{err("source.min_age")}</div>
+              {!s3src && (
+                <div className="field"><label htmlFor="links">Liens symboliques</label>
+                  <select id="links" value={p.source.follow_symlinks ? "1" : "0"} onChange={(e) => setP(setIn(p, "source.follow_symlinks", e.target.value === "1"))}><option value="0">Ignorer et signaler</option><option value="1">Suivre</option></select>
+                </div>
+              )}
             </div>
             <div className="field"><label htmlFor="excl">Exclusions</label><Chips id="excl" values={p.source.exclude || []} onChange={(x) => setP(setIn(p, "source.exclude", x))} placeholder="Ajouter un motif (Entrée)" /><div className="hint">*.tmp exclut tous les .tmp ; .snapshot exclut le dossier et son contenu.</div></div>
           </section>
@@ -394,7 +440,7 @@ export default function ProfileEdit() {
           </section>
         </aside>
       </div>
-      {picker && <PathPicker initial={p.source.path} onPick={(x) => setP(setIn(p, "source.path", x))} onClose={() => setPicker(false)} />}
+      {picker && <PathPicker initial={p.source.path || ""} onPick={(x) => setP(setIn(p, "source.path", x))} onClose={() => setPicker(false)} />}
     </>
   );
 }

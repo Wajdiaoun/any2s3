@@ -17,7 +17,6 @@ from __future__ import annotations
 import base64
 import hashlib
 import logging
-import os
 import random
 import threading
 import time
@@ -35,7 +34,6 @@ from botocore.exceptions import (
 
 from ..units import human_size as _hs
 from . import journal as J
-from .fsmeta import birth_time_ns
 from .keys import display_path
 from .ratelimit import MemoryBudget, RateLimiter, ThrottledReader
 
@@ -290,26 +288,12 @@ def describe(exc: Exception) -> str:
     return text if len(text) < 500 else text[:500] + "…"
 
 
-def _pread_exact(fd: int, length: int, offset: int) -> bytearray:
-    """Lit exactement `length` octets dans un seul buffer (pas de copie intermédiaire)."""
-    buf = bytearray(length)
-    view = memoryview(buf)
-    got = 0
-    try:
-        while got < length:
-            n = os.preadv(fd, [view[got:got + READ_CHUNK]], offset + got)
-            if n == 0:
-                raise SourceChanged("fichier source raccourci pendant la lecture")
-            got += n
-    finally:
-        view.release()
-    return buf
-
-
 class Uploader:
     def __init__(self, client, bucket: str, jrnl: J.Journal, cfg: TransferConfig, limiter: RateLimiter,
                  budget: MemoryBudget, stats: Stats, stop: threading.Event, tag: str = "",
-                 outage_check=None, in_outage=None):
+                 outage_check=None, in_outage=None, source=None):
+        """source : d'où lire (sources.FileSource, sources.S3Source) ; absente, `path` est un fichier."""
+        self.source = source
         self.s3 = client
         self.bucket = bucket
         self.j = jrnl
@@ -351,7 +335,7 @@ class Uploader:
                     raise Interrupted() from exc
 
     # ------------------------------------------------------------------ fichier
-    def upload(self, row: J.FileRow, path: bytes) -> str:
+    def upload(self, row: J.FileRow, path: bytes | None = None) -> str:
         """Copie un fichier. Renvoie le statut final (done, skipped, failed) ou lève Interrupted."""
         name = display_path(row.relpath)
         self.stats.set_active(row.id, name, row.size)
@@ -408,10 +392,25 @@ class Uploader:
             self._started.pop(row.id, None)
             self.stats.set_active(row.id, None)
 
-    def _upload(self, row: J.FileRow, path: bytes) -> str:
-        st = os.stat(path)
-        if st.st_size != row.size or st.st_mtime_ns != row.mtime_ns:
-            raise SourceChanged("fichier modifié depuis le scan : sera recopié au prochain passage")
+    def _open(self, row: J.FileRow, path: bytes | None):
+        if self.source is not None:
+            return self.source.open(row, path)
+        from .sources import FileHandle
+        return FileHandle(path, row)  # type: ignore[arg-type]
+
+    def _identity(self, row: J.FileRow) -> dict:
+        if self.source is not None:
+            return self.source.identity_meta(row)
+        return {"mtime": mtime_str(row.mtime_ns)}
+
+    def _upload(self, row: J.FileRow, path: bytes | None) -> str:
+        h = self._open(row, path)   # relit la source : SourceChanged si elle a changé depuis le scan
+        try:
+            return self._upload_open(row, h)
+        finally:
+            h.close()
+
+    def _upload_open(self, row: J.FileRow, h) -> str:
         cfg = self.cfg
         if row.size > cfg.max_object_size:
             plan_part_size(row.size, cfg)  # lève TooLarge avec un message clair
@@ -430,13 +429,11 @@ class Uploader:
 
         self.j.set_status(row.id, J.IN_PROGRESS, None, started=t0)
         if row.size < cfg.multipart_threshold:
-            sha256, etag = self._put_single(row, path, st)
+            sha256, etag = self._put_single(row, h)
         else:
-            sha256, etag = self._put_multipart(row, path, upload, st)
+            sha256, etag = self._put_multipart(row, h, upload)
 
-        st2 = os.stat(path)
-        if st2.st_size != row.size or st2.st_mtime_ns != row.mtime_ns:
-            raise SourceChanged("fichier modifié pendant la copie : sera recopié au prochain passage")
+        h.check_unchanged()
         self._verify(row, sha256)
         self.j.set_status(row.id, J.DONE, None, sha256=sha256, etag=etag, started=t0)
         self.stats.add(files_done=1, bytes_done=row.size)
@@ -458,40 +455,28 @@ class Uploader:
         meta = {k.lower(): v for k, v in (head.get("Metadata") or {}).items()}
         if head.get("ContentLength") != row.size:
             return "different"
-        if meta.get("mtime") != mtime_str(row.mtime_ns):
+        if any(meta.get(k) != v for k, v in self._identity(row).items()):
             return "different"
         if row.sha256 and meta.get("sha256") and meta["sha256"] != row.sha256:
             return "different"
         return "same"
 
-    def _metadata(self, row: J.FileRow, sha256: str | None, st: os.stat_result | None = None,
-                  path: bytes | None = None) -> dict:
-        """Métadonnées de l'objet. S3 fixe lui-même « Last-Modified » (date d'envoi) : les dates
-        d'origine sont donc conservées ici, en secondes depuis 1970 (mtime au format de rclone)."""
-        meta = {"mtime": mtime_str(row.mtime_ns)}
-        if self.cfg.preserve_metadata:
-            if row.uid is not None:
-                meta["uid"] = str(row.uid)
-            if row.gid is not None:
-                meta["gid"] = str(row.gid)
-            if row.mode is not None:
-                meta["mode"] = oct(row.mode & 0o7777)
-            if st is not None:
-                meta["atime"] = mtime_str(st.st_atime_ns)
-                meta["ctime"] = mtime_str(st.st_ctime_ns)
-            if path is not None:
-                btime = birth_time_ns(path)
-                if btime:
-                    meta["btime"] = mtime_str(btime)
+    def _metadata(self, h, sha256: str | None) -> dict:
+        """Métadonnées de l'objet, fournies par la source (dates et droits d'origine, ou métadonnées
+        de l'objet S3 source), plus le SHA-256 du contenu."""
+        meta = h.metadata(self.cfg.preserve_metadata)
         if sha256:
             meta["sha256"] = sha256
         return meta
 
-    def _extra(self) -> dict:
-        return {"StorageClass": self.cfg.storage_class} if self.cfg.storage_class else {}
+    def _extra(self, h=None) -> dict:
+        extra = {"StorageClass": self.cfg.storage_class} if self.cfg.storage_class else {}
+        if h is not None and getattr(h, "content_type", None):
+            extra["ContentType"] = h.content_type
+        return extra
 
     # ------------------------------------------------------------------ PutObject
-    def _put_single(self, row: J.FileRow, path: bytes, st: os.stat_result | None = None) -> tuple[str | None, str]:
+    def _put_single(self, row: J.FileRow, h) -> tuple[str | None, str]:
         need_sha = self.cfg.verify in ("sha256", "download")
         self.stats.step(row.id, "wait")
         if not self.limiter.wait_not_paused(self.stop):
@@ -500,24 +485,20 @@ class Uploader:
             raise Interrupted()
         self.stats.step(row.id, "read")
         try:
-            fd = os.open(path, os.O_RDONLY)
-            try:
-                data = _pread_exact(fd, row.size, 0) if row.size else b""
-            finally:
-                os.close(fd)
+            data = h.read_exact(row.size, 0) if row.size else b""
             md5 = hashlib.md5(data).hexdigest()
             sha256 = hashlib.sha256(data).hexdigest() if need_sha else None
             if sha256:
                 self.j.set_sha256(row.id, sha256)
 
-            meta = self._metadata(row, sha256, st, path)
+            meta = self._metadata(h, sha256)
             self.stats.step(row.id, "send", total=row.size)
 
             def send():
                 body = ThrottledReader(self.limiter, data=data, on_read=lambda n: self.stats.sent(row.id, n))
                 try:
                     return self.s3.put_object(Bucket=self.bucket, Key=row.key, Body=body, ContentLength=row.size,
-                                              ContentMD5=_md5_b64(md5), Metadata=meta, **self._extra())
+                                              ContentMD5=_md5_b64(md5), Metadata=meta, **self._extra(h))
                 finally:
                     body.close()
 
@@ -530,33 +511,29 @@ class Uploader:
         return sha256, etag
 
     # ------------------------------------------------------------------ multipart
-    def _prehash(self, row: J.FileRow, path: bytes, part_size: int) -> str:
+    def _prehash(self, row: J.FileRow, h, part_size: int) -> str:
         """Lit le fichier une fois : SHA-256 complet + MD5 de chaque part, inscrits au journal."""
         sha = hashlib.sha256()
         md5s: list[tuple[int, int, str]] = []
         self.stats.step(row.id, "hash", total=row.size)
-        fd = os.open(path, os.O_RDONLY)
-        try:
-            offset, number = 0, 1
-            while offset < row.size:
-                length = min(part_size, row.size - offset)
-                m = hashlib.md5()
-                done = 0
-                while done < length:
-                    if self.stop.is_set():
-                        raise Interrupted()
-                    b = os.pread(fd, min(READ_CHUNK, length - done), offset + done)
-                    if not b:
-                        raise SourceChanged("fichier source raccourci pendant la lecture")
-                    sha.update(b)
-                    m.update(b)
-                    done += len(b)
-                    self.stats.advance(row.id, len(b))
-                md5s.append((number, length, m.hexdigest()))
-                offset += length
-                number += 1
-        finally:
-            os.close(fd)
+        offset, number = 0, 1
+        while offset < row.size:
+            length = min(part_size, row.size - offset)
+            m = hashlib.md5()
+            done = 0
+            while done < length:
+                if self.stop.is_set():
+                    raise Interrupted()
+                b = h.pread(min(READ_CHUNK, length - done), offset + done)
+                if not b:
+                    raise SourceChanged("fichier source raccourci pendant la lecture")
+                sha.update(b)
+                m.update(b)
+                done += len(b)
+                self.stats.advance(row.id, len(b))
+            md5s.append((number, length, m.hexdigest()))
+            offset += length
+            number += 1
         digest = sha.hexdigest()
         self.j.set_planned_parts(row.id, md5s)
         self.j.set_sha256(row.id, digest)
@@ -580,8 +557,7 @@ class Uploader:
                 return parts
             marker = int(resp["NextPartNumberMarker"])
 
-    def _put_multipart(self, row: J.FileRow, path: bytes, upload: J.UploadRow | None,
-                       st: os.stat_result | None = None) -> tuple[str | None, str]:
+    def _put_multipart(self, row: J.FileRow, h, upload: J.UploadRow | None) -> tuple[str | None, str]:
         cfg = self.cfg
         part_size = plan_part_size(row.size, cfg)
         n_parts = -(-row.size // part_size)
@@ -590,8 +566,9 @@ class Uploader:
 
         # 1. reprise d'un upload existant ?
         if upload is not None:
+            version = self.j.get_meta(f"srcver:{row.id}")
             if (upload.size, upload.mtime_ns, upload.part_size) != (row.size, row.mtime_ns, part_size) or \
-                    (need_sha and not row.sha256):
+                    (need_sha and not row.sha256) or (h.version is not None and version != h.version):
                 log.info("%s : upload précédent obsolète, recommencé", row.key)
                 self._abort(row.key, upload.upload_id)
                 self.j.drop_upload(row.id)
@@ -617,11 +594,14 @@ class Uploader:
         planned: dict[int, tuple[int, str]] = {}
         if upload is None:
             if need_sha:
-                sha256 = self._prehash(row, path, part_size)
+                sha256 = self._prehash(row, h, part_size)
             resp = self._call(f"CREATE {row.key}", self.s3.create_multipart_upload, Bucket=self.bucket,
-                              Key=row.key, Metadata=self._metadata(row, sha256, st, path), **self._extra())
+                              Key=row.key, Metadata=self._metadata(h, sha256), **self._extra(h))
             upload = J.UploadRow(resp["UploadId"], part_size, row.size, row.mtime_ns)
             self.j.start_upload(row.id, upload.upload_id, part_size, row.size, row.mtime_ns)
+            if h.version is not None:
+                # version de l'objet source : une reprise ne mélange jamais les parts de deux versions
+                self.j.set_meta(f"srcver:{row.id}", h.version)
         if need_sha:
             planned = self.j.planned_parts(row.id)
 
@@ -645,23 +625,19 @@ class Uploader:
                 if not self.budget.acquire(length, self.stop):
                     raise Interrupted()
             try:
-                fd = os.open(path, os.O_RDONLY)
-                try:
-                    if buffered:
-                        data = _pread_exact(fd, length, offset)
-                        md5 = hashlib.md5(data).hexdigest()
-                    else:  # part plus grosse que le budget mémoire : lue deux fois, en flux
-                        m = hashlib.md5()
-                        pos = 0
-                        while pos < length:
-                            b = os.pread(fd, min(READ_CHUNK, length - pos), offset + pos)
-                            if not b:
-                                raise SourceChanged("fichier source raccourci pendant la lecture")
-                            m.update(b)
-                            pos += len(b)
-                        md5 = m.hexdigest()
-                finally:
-                    os.close(fd)
+                if buffered:
+                    data = h.read_exact(length, offset)
+                    md5 = hashlib.md5(data).hexdigest()
+                else:  # part plus grosse que le budget mémoire : lue deux fois, en flux
+                    m = hashlib.md5()
+                    pos = 0
+                    while pos < length:
+                        b = h.pread(min(READ_CHUNK, length - pos), offset + pos)
+                        if not b:
+                            raise SourceChanged("fichier source raccourci pendant la lecture")
+                        m.update(b)
+                        pos += len(b)
+                    md5 = m.hexdigest()
                 if planned and planned.get(n, (None, None))[1] != md5:
                     raise SourceChanged(f"part {n} relue différemment pendant l'envoi : fichier modifié")
 
@@ -669,7 +645,7 @@ class Uploader:
                     if data is not None:
                         body = ThrottledReader(self.limiter, data=data, on_read=on_sent)
                     else:
-                        body = ThrottledReader(self.limiter, path=path, offset=offset, length=length,
+                        body = ThrottledReader(self.limiter, reader=h, offset=offset, length=length,
                                                on_read=on_sent)
                     try:
                         return self.s3.upload_part(Bucket=self.bucket, Key=row.key, UploadId=upload.upload_id,
@@ -729,7 +705,8 @@ class Uploader:
             # La réponse d'un assemblage réussi a pu se perdre : on vérifie l'objet.
             head = self._head(row.key)
             meta = {k.lower(): v for k, v in ((head or {}).get("Metadata") or {}).items()}
-            if head and head.get("ContentLength") == row.size and meta.get("mtime") == mtime_str(row.mtime_ns):
+            if head and head.get("ContentLength") == row.size and \
+                    all(meta.get(k) == v for k, v in self._identity(row).items()):
                 etag = _etag(head.get("ETag"))
             else:
                 raise

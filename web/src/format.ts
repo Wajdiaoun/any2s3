@@ -118,3 +118,12 @@ export const LOG_LEVELS: Record<string, { label: string; hint: string }> = {
   files: { label: "Détaillé : chaque fichier", hint: "en plus, une ligne horodatée par fichier copié, identique ou en échec, avec durée et débit" },
   debug: { label: "Débogage", hint: "en plus, chaque part envoyée, les reprises et les nouveaux essais (volumineux)" },
 };
+
+/** Ce que copie un profil, en une ligne : le répertoire, ou s3://bucket/préfixe (adresse). */
+export function sourceLabel(src: { type?: string; path?: string; s3?: { endpoint?: string; region?: string; bucket: string; prefix?: string } }): string {
+  if (src.type === "s3" && src.s3) {
+    const prefix = src.s3.prefix ? src.s3.prefix.replace(/^\/+/, "").replace(/\/?$/, "/") : "";
+    return `s3://${src.s3.bucket}/${prefix} (${src.s3.endpoint || `AWS ${src.s3.region || "us-east-1"}`})`;
+  }
+  return src.path || "";
+}

@@ -129,6 +129,7 @@ export interface JobState {
 export interface ProfileSummary {
   name: string;
   source?: string;
+  source_type?: "files" | "s3";
   endpoint?: string | null;
   bucket?: string;
   prefix?: string;
@@ -140,10 +141,17 @@ export interface ProfileSummary {
 
 export interface Window { days: string[]; from: string; to: string; rate: string }
 
+export interface S3Location {
+  endpoint?: string; region?: string; bucket: string; prefix?: string; credentials?: string;
+  addressing_style?: string; verify_tls?: boolean; ca_bundle?: string;
+}
+
 export interface ProfileData {
   version?: number;
   name: string;
-  source: { path: string; follow_symlinks?: boolean; min_age?: string; exclude?: string[] };
+  source: {
+    type?: "files" | "s3"; path?: string; s3?: S3Location; follow_symlinks?: boolean; min_age?: string; exclude?: string[];
+  };
   destination: {
     endpoint?: string; region?: string; bucket: string; prefix?: string; credentials?: string;
     storage_class?: string; addressing_style?: string; verify_tls?: boolean; ca_bundle?: string;

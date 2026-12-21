@@ -24,9 +24,10 @@ from ..units import parse_rate, parse_size
 from . import journal as J
 from .keys import display_path
 from .ratelimit import MemoryBudget, RateLimiter
-from .health import SourceHealth, is_network_fs, is_suspect, s3_check
+from .health import is_network_fs, s3_check
 from .s3client import make_client
-from .scanner import ScanStats, SourceUnavailable, scan
+from .scanner import ScanStats, SourceUnavailable
+from .sources import make_source
 from .transfer import Interrupted, Requeued, Stats, TransferConfig, Uploader, describe, is_retriable
 
 log = logging.getLogger(__name__)
@@ -46,8 +47,9 @@ class TargetMismatch(RuntimeError):
 
 def target_of(profile: Profile) -> dict:
     d = profile.destination
+    src = profile.source
     return {"endpoint": d.endpoint, "bucket": d.bucket, "prefix": d.prefix,
-            "source": os.path.abspath(profile.source.path)}
+            "source": os.path.abspath(src.path) if src.type == "files" else src.label}
 
 
 def target_change(profile: Profile, journal_path: Path) -> dict | None:
@@ -301,8 +303,10 @@ class Job:
         self.result: RunResult | None = None
         self.full_scan = False                    # forcer un scan complet (pas de reprise rapide)
         self.quick_resume = False
-        # coupures de la source ou du S3
-        self.source_health = SourceHealth(profile.source.path)
+        # source (répertoire ou bucket S3) et coupures de la source ou du S3
+        cp = profile.copy_
+        self.source = make_source(profile, self.store, max_connections=cp.workers * cp.part_concurrency + cp.workers + 8)
+        self.source_health = self.source.health
         self.outage: dict | None = None
         self.outages: list[dict] = []
         self._outage_lock = threading.Lock()
@@ -441,7 +445,7 @@ class Job:
         if self.stop.is_set():
             return False
         if kind == "source":
-            if not is_suspect(exc):
+            if not self.source.is_suspect(exc):
                 return False
             ok, reason = self.source_health.check(max_age=0)
         else:
@@ -604,7 +608,7 @@ class Job:
              t0: float) -> RunResult:
         src = self.profile.source
         result = RunResult(status="completed")
-        log.info("lancement %s : %s → %s/%s%s", self.run_id, src.path, self.profile.destination.bucket,
+        log.info("lancement %s : %s → %s/%s%s", self.run_id, src.label, self.profile.destination.bucket,
                  self.profile.destination.prefix, " (simulation)" if dry_run else "")
         if retry_failed:
             n = jrnl.reset_failed()
@@ -618,6 +622,7 @@ class Job:
             jrnl.set_meta("run_state", "running")
             self.set_phase("connect")
             self.client()  # identifiants et proxy validés avant un long scan
+            self.source.prepare()
 
         # reprise rapide : liste du dernier scan complet, sans re-parcourir la source
         counts = jrnl.counts()
@@ -651,10 +656,11 @@ class Job:
                     on_scan(st)
 
             try:
-                sstats, stale = scan(src.path, jrnl, prefix=self.profile.destination.prefix, exclude=src.exclude,
-                                     follow_symlinks=src.follow_symlinks, min_age=src.min_age_seconds,
-                                     stop=self.stop, progress=scan_progress, thread_prefix=self.tag,
-                                     on_error=lambda exc: self.outage_check("source", exc), abort=self._scan_abort)
+                sstats, stale = self.source.scan(jrnl, prefix=self.profile.destination.prefix, exclude=src.exclude,
+                                                 min_age=src.min_age_seconds, stop=self.stop, progress=scan_progress,
+                                                 thread_prefix=self.tag,
+                                                 on_error=lambda exc: self.outage_check("source", exc),
+                                                 abort=self._scan_abort)
             except InterruptedError:
                 result.status = "interrupted"
                 return self._finish(jrnl, result, t0, write=not dry_run)
@@ -710,13 +716,13 @@ class Job:
         cp = self.profile.copy_
         budget = MemoryBudget(parse_size(cp.memory_budget))
         uploader = Uploader(client, bucket, jrnl, self.transfer_config(), self.limiter, budget, self.stats, self.stop,
-                            tag=self.tag, outage_check=self.outage_check, in_outage=self.in_outage)
+                            tag=self.tag, outage_check=self.outage_check, in_outage=self.in_outage,
+                            source=self.source)
         self.limiter.set_rate(self.current_rate())
         self.throughput.start(self.stats.bytes_sent, self.stats.files_finished)
         copy_t0 = time.time()
-        root = os.fsencode(os.path.abspath(src.path))
         try:
-            self._copy_pass(jrnl, uploader, root, (J.IN_PROGRESS, J.PENDING, J.FAILED))
+            self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING, J.FAILED))
             extra = 0
             # fichiers remis en file pendant une coupure : une passe de plus après le retour
             while not self.stop.is_set() and extra < 1000:
@@ -725,7 +731,7 @@ class Job:
                 if not requeued or not self.wait_healthy():
                     break
                 log.info("%d fichier(s) remis en file pendant une coupure : nouvelle passe", requeued)
-                self._copy_pass(jrnl, uploader, root, (J.IN_PROGRESS, J.PENDING))
+                self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING))
                 extra += 1
             for _ in range(retry_passes):
                 if self.stop.is_set():
@@ -735,7 +741,7 @@ class Job:
                     break
                 log.info("nouvelle passe sur %d fichier(s) en échec", failed)
                 self.stats.files_failed = 0
-                self._copy_pass(jrnl, uploader, root, (J.FAILED,))
+                self._copy_pass(jrnl, uploader, (J.FAILED,))
         finally:
             self.set_phase("finishing")
             uploader.close()
@@ -747,7 +753,7 @@ class Job:
             result.status, result.error = "interrupted", self.fatal
         return self._finish(jrnl, result, t0)
 
-    def _copy_pass(self, jrnl: J.Journal, uploader: Uploader, root: bytes, statuses: tuple[str, ...]) -> None:
+    def _copy_pass(self, jrnl: J.Journal, uploader: Uploader, statuses: tuple[str, ...]) -> None:
         workers = self.profile.copy_.workers
         q: queue.Queue = queue.Queue(maxsize=workers * 4)
         errors: list[BaseException] = []
@@ -760,8 +766,7 @@ class Job:
                 if self.stop.is_set() or not self.wait_healthy():
                     continue
                 try:
-                    path = os.path.join(root, row.relpath)
-                    uploader.upload(row, path)
+                    uploader.upload(row)
                     self._check_breaker()
                 except (Interrupted, Requeued):
                     pass

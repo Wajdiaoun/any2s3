@@ -2,6 +2,28 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.8.0] - 2026-12-21
+
+### Ajouté
+- **Source S3 : copie d'un bucket vers un autre**, sur le même stockage ou d'un fournisseur à un autre (AWS, Scality, MinIO, Ceph, NetApp StorageGRID, Dell ECS…). Interface : « Type de source › Stockage S3 » ; profil : `source.type: s3` et `source.s3` (adresse, bucket, préfixe, identifiants, région, CA).
+  - lecture par plages d'octets avec `If-Match` sur l'ETag : un objet remplacé pendant sa copie n'est jamais validé, il est recopié au lancement suivant ;
+  - reprise à la part près, sans jamais mélanger les parts de deux versions d'un objet ;
+  - relance : seuls les objets nouveaux ou modifiés sont copiés (date et ETag) ; une copie identique déjà présente est reconnue ;
+  - métadonnées et type de contenu de l'objet source gardés, date d'origine conservée (`x-amz-meta-mtime` de la source, sinon sa date), version source notée (`src-etag`, `src-lastmodified`) ;
+  - coupure du S3 source traitée comme une coupure NFS (attente puis reprise, ou arrêt) ;
+  - « dossiers » de console S3 ignorés, objets archivés (GLACIER) signalés, liste paginée sans limite de nombre d'objets ;
+  - bouton Tester : bucket source joignable, liste et lecture d'un objet, conseils en cas d'erreur.
+- Tableau de bord et suivi : libellé `s3://bucket/préfixe (adresse)` pour une source S3, « objets » et « dossiers » pendant la liste du bucket.
+
+### Changé
+- Le moteur lit la source à travers une interface commune (répertoire ou bucket S3) : d'autres sources pourront s'ajouter sans toucher à la reprise, à l'intégrité ni à l'interface. Comportement inchangé pour les répertoires.
+- Un profil exporté sans source S3 reste lisible par les versions 0.7 et antérieures.
+
+### Tests
+- 28 tests réels de la source S3 (moto et serveur S3 sur disque) : copie complète avec gros objet en plusieurs parts, relance, objet réécrit dans la même seconde, objet remplacé pendant sa copie, objet supprimé après le scan, reprise d'un gros objet interrompu, coupure du S3 source pendant la copie et au démarrage, plus de 1000 objets, identifiants de la source dans le coffre, deux stockages différents, relecture complète, test de connexion.
+- Parcours complet dans un navigateur : profil « bucket S3 » saisi dans le formulaire, testé, lancé et suivi.
+- Test du RPM dans Rocky Linux 9 : copie de bucket à bucket avec le paquet installé.
+
 ## [0.7.0] - 2026-12-21
 
 ### Changé

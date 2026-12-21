@@ -182,7 +182,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     # ------------------------------------------------------------ profils
     def profile_summary(p: Profile) -> dict:
         st = jobs.state(p.name)
-        return {"name": p.name, "source": p.source.path, "endpoint": p.destination.endpoint,
+        return {"name": p.name, "source": p.source.label, "source_type": p.source.type, "endpoint": p.destination.endpoint,
                 "bucket": p.destination.bucket, "prefix": p.destination.prefix, "job": st,
                 "rate": p.copy_.rate,
                 "schedule": p.schedule.model_dump(by_alias=True)}
