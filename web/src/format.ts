@@ -88,6 +88,8 @@ export function duration(seconds: number | undefined): string {
 export const STATUS: Record<string, { label: string; tone: string }> = {
   running: { label: "En cours", tone: "blue" },
   starting: { label: "Démarrage", tone: "blue" },
+  waiting_source: { label: "Source indisponible", tone: "amber" },
+  waiting_s3: { label: "S3 indisponible", tone: "amber" },
   scanning: { label: "Scan de la source", tone: "blue" },
   throttled: { label: "Bridée", tone: "amber" },
   scheduled_pause: { label: "Pause planifiée", tone: "gray" },

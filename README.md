@@ -6,7 +6,7 @@
 
 Migrates file data (NFS, mounted SMB, local disk) to S3 storage (Scality RING / ARTESCA, MinIO, AWS…) **without data loss and with no file size limit in the tool**: part-level resume after a crash, end-to-end integrity checks, time-based bandwidth scheduling, proxy support, exportable profiles.
 
-> Version 0.5: the engine, the `nfs2s3` command and the **web UI** (`nfs2s3 serve`: dashboard with live phase and real throughput, job page with per-second throughput chart, per-file live activity, timestamped file list with CSV export, activity log with selectable verbosity, run history; step-by-step connection test with DNS/TCP/TLS/proxy/credentials/bucket checks and advice; drag-to-draw weekly schedule editable while copying; users, encrypted secrets, audit log). Original file dates are kept in object metadata (`x-amz-meta-mtime`, rclone format; plus `btime`, `atime`, `ctime` when available). Upcoming features are described in the [design document](docs/CONCEPTION.md) (in French). The tool's messages are in French.
+> Version 0.6: the engine, the `nfs2s3` command and the **web UI** (`nfs2s3 serve`: dashboard with live phase and real throughput, job page with per-second throughput chart, per-file live activity, timestamped file list with CSV export, activity log with selectable verbosity, run history; step-by-step connection test with DNS/TCP/TLS/proxy/credentials/bucket checks and advice; drag-to-draw weekly schedule editable while copying; users, encrypted secrets, audit log). Source or S3 outages (NFS server down, share unmounted, frozen hard mount, S3 maintenance) never turn files into failures: per profile, the job waits and resumes on its own, or stops for a manual restart; after a reboot or crash of the nfs2s3 host, jobs resume automatically (or on demand) from the last confirmed part, by default without rescanning the source. Original file dates are kept in object metadata (`x-amz-meta-mtime`, rclone format; plus `btime`, `atime`, `ctime` when available). Upcoming features are described in the [design document](docs/CONCEPTION.md) (in French). The tool's messages are in French.
 
 ## Guarantees
 
@@ -25,7 +25,7 @@ File size: the part size grows automatically to stay under 10,000 parts (about 5
 One self-contained RPM (all Python dependencies bundled, offline install):
 
 ```bash
-sudo dnf install ./nfs2s3-0.5.0-1.el9.x86_64.rpm
+sudo dnf install ./nfs2s3-0.6.0-1.el9.x86_64.rpm
 sudo nfs2s3 user add admin --role admin
 sudo systemctl enable --now nfs2s3        # web UI on http://127.0.0.1:8080
 ```

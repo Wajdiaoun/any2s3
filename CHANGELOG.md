@@ -2,6 +2,23 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.6.0] - 2026-12-21
+
+### Ajouté
+- **Coupure de la source** (serveur NFS arrêté, partage démonté, réseau coupé, montage figé) et **coupure du S3** (maintenance, panne) : aucun fichier n'est compté en échec, les fichiers en cours sont remis dans la file (un gros fichier garde ses parts déjà envoyées). Réglable par profil : attendre le retour puis reprendre seul, ou arrêter la tâche (reprise manuelle) ; vérification toutes les 30 s et abandon après 24 h par défaut (`0` : sans limite).
+  - la source est surveillée pendant le scan et la copie, sans jamais bloquer la tâche, même sur un montage `hard` figé ;
+  - un partage NFS non remonté (répertoire vide du disque local à sa place) est reconnu ;
+  - au démarrage, une source absente fait attendre la tâche au lieu de la croire vide ; une source vide ne marque plus les fichiers connus comme disparus ;
+  - une coupure pendant le scan fait refaire le scan au retour de la source ;
+  - interface : bandeau « La source ne répond plus depuis… » avec raison, prochaine vérification et heure d'abandon ; statut « Source indisponible » ou « S3 indisponible » ; période hachurée sur le graphique ; coupures listées dans le bilan de chaque lancement.
+- **Après un redémarrage ou un plantage du serveur nfs2s3** : reprise automatique au démarrage ou attente d'un clic, au choix par profil ; un bandeau indique la tâche interrompue et ce qui reste.
+- **Reprise rapide** : une reprise après interruption repart de la liste du dernier scan complet, sans re-parcourir la source (activée par défaut). Bouton « Reprendre avec un scan complet » et `nfs2s3 run --full-scan` pour forcer le scan.
+- Nombre de nouvelles tentatives des fichiers en échec en fin de copie, réglable (0 à 10).
+- Section « 6. Coupures et reprise » dans le formulaire du profil, bloc `resilience:` dans le YAML.
+
+### Modifié
+- S3 injoignable : la tâche attend son retour par défaut (avant : arrêt) ; le réglage « arrêter » garde l'ancien comportement, sans compter les fichiers en échec.
+
 ## [0.5.0] - 2026-12-21
 
 ### Ajouté

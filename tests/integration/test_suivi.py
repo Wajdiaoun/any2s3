@@ -122,7 +122,9 @@ def test_target_change_from_the_interface(server, s3_endpoint, bucket):  # noqa:
     login(c, "olivier")
     # 1. premier essai vers une mauvaise adresse : rien n'est copié
     closed = f"http://127.0.0.1:{free_port()}"
-    c.put("/api/profiles/cible", json=profile_body(src, closed, bucket, retries=0), headers=H)
+    body = profile_body(src, closed, bucket, retries=0)
+    body["resilience"] = {"s3_unavailable": "stop"}
+    c.put("/api/profiles/cible", json=body, headers=H)
     c.post("/api/jobs/cible/start", json={}, headers=H)
     st = wait_done(c, "cible")
     assert st["counts"].get("done") is None

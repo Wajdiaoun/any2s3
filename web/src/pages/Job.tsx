@@ -1,6 +1,6 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { api, ApiError, FileRow, JobState, LogResult, ProfileData, RunSummary, TargetInfo } from "../api";
+import { api, ApiError, FileRow, JobState, LogResult, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
 import { can, useMe } from "../App";
 import { Bar, fmtCounts, Icon, Modal, Status, Tabs, ThroughputChart, usePoll, useToast } from "../components/ui";
 import { ago, clock, dateTime, dur, FILE_STATUS, int, limit, LOG_LEVELS, pct, perSec, size, speed, STATUS, when } from "../format";
@@ -43,6 +43,7 @@ export default function JobPage() {
   const nFailed = st.counts?.failed?.files || 0;
   const op = can(me, "operator");
   const hasJournal = Object.keys(st.counts || {}).length > 0;
+  const quick = !running && !!st.resume?.quick && st.resilience?.quick_resume !== false && (profile?.resilience?.quick_resume ?? true);
 
   return (
     <>
@@ -51,7 +52,7 @@ export default function JobPage() {
         <div style={{ display: "flex", alignItems: "center", gap: 14, flexWrap: "wrap" }}>
           <h1>{name}</h1>
           <Status status={st.status} />
-          {running && <LiveDot last={st.last_activity} />}
+          {running && !st.outage && <LiveDot last={st.last_activity} />}
         </div>
         {op && (
           <div className="btn-row">
@@ -60,12 +61,24 @@ export default function JobPage() {
             {running && <button className="btn danger" disabled={busy} onClick={() => window.confirm("Arrêter la tâche ? Elle reprendra là où elle s'est arrêtée au prochain lancement.") && act("stop", undefined, "Arrêt demandé : fin des parts en cours")}>Arrêter</button>}
             {!running && <button className="btn" disabled={busy} onClick={() => act("start", { dry_run: true }, "Simulation lancée : scan seul, rien n'est envoyé")}>Simuler</button>}
             {!running && nFailed > 0 && <button className="btn" disabled={busy} onClick={() => act("start", { retry_failed: true }, "Relance des fichiers en échec")}>Relancer les échecs ({int(nFailed)})</button>}
-            {!running && <button className="btn primary" disabled={busy} onClick={() => act("start", {}, "Tâche lancée")}>{st.status === "never_run" ? "Lancer" : "Lancer / reprendre"}</button>}
+            {!running && quick && <button className="btn" disabled={busy} title="Re-parcourir toute la source avant de reprendre (prend en compte les fichiers apparus depuis)" onClick={() => act("start", { full_scan: true }, "Lancement avec un scan complet")}>Reprendre avec un scan complet</button>}
+            {!running && <button className="btn primary" disabled={busy} onClick={() => act("start", {}, quick ? "Reprise rapide lancée" : "Tâche lancée")}>{quick ? "Reprendre" : st.status === "never_run" ? "Lancer" : "Lancer / reprendre"}</button>}
           </div>
         )}
       </header>
 
-      {(st.error || st.result?.error) && !running && <div className="banner bad" role="alert"><Icon name="warn" color="var(--bad)" /><span style={{ flex: "1 1 300px" }}>{st.error || st.result?.error}</span></div>}
+      {running && st.outage && <OutageBanner o={st.outage} />}
+      {!running && st.interrupted_by_restart && (
+        <div className="banner warn" role="status">
+          <Icon name="warn" color="var(--warn)" />
+          <span style={{ flex: "1 1 300px" }}>
+            Copie interrompue par un arrêt, un redémarrage ou un plantage du serveur nfs2s3 (lancement du {dateTime(st.interrupted_by_restart)}).
+            Reprise manuelle (réglage du profil) : « {quick ? "Reprendre" : "Lancer / reprendre"} » la fait repartir de là où elle s'était arrêtée,
+            sans renvoyer ce qui est déjà copié{quick && st.resume?.left ? ` ; ${int(st.resume.left)} fichier(s) restant(s), sans re-parcourir la source` : ""}.
+          </span>
+        </div>
+      )}
+      {(st.error || st.result?.error) && !running && !st.interrupted_by_restart && <div className="banner bad" role="alert"><Icon name="warn" color="var(--bad)" /><span style={{ flex: "1 1 300px" }}>{st.error || st.result?.error}</span></div>}
       {!running && (st.counts?.deferred?.files || 0) > 0 && (
         <div className="banner warn" role="status">
           {int(st.counts.deferred.files)} fichier(s) modifié(s) trop récemment (réglage « ignorer les fichiers modifiés depuis moins de ») : ils seront copiés à un prochain lancement.
@@ -139,6 +152,47 @@ export default function JobPage() {
   );
 }
 
+// ---------------------------------------------------------------- coupures
+function OutageBanner({ o }: { o: NonNullable<JobState["outage"]> }) {
+  const [, tick] = useState(0);
+  useEffect(() => { const t = window.setInterval(() => tick((x) => x + 1), 1000); return () => window.clearInterval(t); }, []);
+  const now = Date.now() / 1000;
+  const label = o.kind === "s3" ? "Le stockage S3" : "La source";
+  return (
+    <div className="banner warn" role="alert">
+      <span className="spinner" aria-hidden="true" />
+      <span style={{ flex: "1 1 300px" }}>
+        <strong>{label} ne répond plus depuis {dur(now - o.since)}</strong> : {o.reason}.<br />
+        Copie suspendue : rien n'est compté en échec, elle reprendra seule dès son retour.
+        Vérification {o.checks ? `n° ${o.checks + 1} ` : ""}dans {dur(Math.max(0, o.next_check - now))}
+        {o.give_up_at ? ` ; abandon le ${dateTime(o.give_up_at)} (la tâche restera reprenable)` : " ; attente sans limite"}.
+      </span>
+    </div>
+  );
+}
+
+function OutageList({ outages }: { outages: Outage[] }) {
+  if (!outages.length) return null;
+  return (
+    <div style={{ fontSize: 13 }}>
+      <div className="muted" style={{ marginBottom: 4 }}>Coupures pendant ce lancement</div>
+      <ul style={{ margin: 0, paddingLeft: 18 }}>
+        {outages.map((o) => (
+          <li key={o.since}>
+            {o.kind === "s3" ? "S3" : "Source"} : {clock(o.since)} → {o.end ? clock(o.end) : "…"} ({dur((o.end || Date.now() / 1000) - o.since)})
+            {o.stopped ? " — tâche arrêtée" : " — reprise automatique"} · <span className="muted">{o.reason}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+const liveOutages = (st: JobState): Outage[] => [
+  ...(st.outages || []),
+  ...(st.outage ? [{ kind: st.outage.kind, since: st.outage.since, reason: st.outage.reason, checks: st.outage.checks }] : []),
+];
+
 // ---------------------------------------------------------------- suivi en direct
 function LiveDot({ last }: { last?: number }) {
   const [, tick] = useState(0);
@@ -165,7 +219,7 @@ function Stepper({ st }: { st: JobState }) {
       {FLOW.slice(0, 3).map((k, i) => (
         <div key={k} className={i < nowIdx ? "past" : i === nowIdx ? "now" : ""} aria-current={i === nowIdx ? "step" : undefined}>
           <strong>{FLOW_LABEL[k]}</strong>
-          {i <= nowIdx ? dur(spent(k)) : "à venir"}
+          {k === "scan" && st.quick_resume ? "reprise rapide, sans scan" : i <= nowIdx ? dur(spent(k)) : "à venir"}
         </div>
       ))}
     </div>
@@ -177,7 +231,7 @@ function whatNow(st: JobState): ReactNode {
   switch (st.phase) {
     case "init":
     case "connect":
-      return "Connexion au S3 et vérification des identifiants…";
+      return st.quick_resume ? "Reprise rapide : la liste du dernier scan complet est reprise, sans re-parcourir la source…" : "Connexion au S3 et vérification des identifiants…";
     case "scan":
       return sc ? (
         <>Parcours de la source : <strong>{int(sc.files)} fichiers ({size(sc.bytes)})</strong> trouvés dans {int(sc.dirs)} répertoires
@@ -243,7 +297,8 @@ function LiveView({ st }: { st: JobState }) {
               <h2 id="h-debit">Débit en direct</h2>
               <div className="legend"><span><i style={{ background: "#9EC5EE", borderColor: "#0B5CAD" }} />libre</span><span><i style={{ background: "#F5C26B", borderColor: "#C77700" }} />bridé</span><span><i style={{ borderStyle: "dashed", borderColor: "#C77700" }} />plafond</span></div>
             </div>
-            <ThroughputChart points={st.history || []} phases={st.phases} empty={st.phase === "scan" ? "Le scan de la source est en cours : la courbe démarre avec la copie." : undefined} />
+            <ThroughputChart points={st.history || []} phases={st.phases} outages={liveOutages(st)} empty={st.phase === "scan" ? "Le scan de la source est en cours : la courbe démarre avec la copie." : undefined} />
+            <OutageList outages={liveOutages(st)} />
           </section>
         </div>
         <div className="col-1">
@@ -284,10 +339,12 @@ function RunSummaryCard({ r, title, children }: { r: RunSummary; title: string; 
         <div><div className="muted">Fichiers traités</div><div className="v">{int(total)}</div><div className="s">{int(r.files_done)} copiés · {int(r.files_skipped)} identiques{r.files_failed ? ` · ${int(r.files_failed)} échecs` : ""}</div></div>
         <div><div className="muted">Envoyé</div><div className="v">{size(r.bytes_sent)}</div><div className="s">{r.bytes_resumed ? `${size(r.bytes_resumed)} repris` : "—"}</div></div>
         <div><div className="muted">Débit moyen</div><div className="v">{r.avg_bps ? speed(r.avg_bps) : "—"}</div><div className="s">{r.peak_bps ? `pic ${speed(r.peak_bps)}` : ""}{r.avg_files_per_sec ? ` · ${perSec(r.avg_files_per_sec)}` : ""}</div></div>
-        <div><div className="muted">Scan</div><div className="v">{dur(r.scan_seconds)}</div><div className="s">{r.scan ? `${int(r.scan.files)} fichiers, ${size(r.scan.bytes)}` : ""}</div></div>
+        <div><div className="muted">Scan</div><div className="v">{r.quick_resume ? "aucun" : dur(r.scan_seconds)}</div><div className="s">{r.quick_resume ? "reprise rapide (liste du scan précédent)" : r.scan ? `${int(r.scan.files)} fichiers, ${size(r.scan.bytes)}` : ""}</div></div>
         <div><div className="muted">Copie</div><div className="v">{dur(r.copy_seconds)}</div><div className="s">{r.run_id ? `lancement ${r.run_id}` : ""}</div></div>
+        <div><div className="muted">Coupures</div><div className="v">{r.outages?.length ? int(r.outages.length) : "aucune"}</div><div className="s">{r.outages?.length ? `${dur(r.outages.reduce((t, o) => t + ((o.end || o.since) - o.since), 0))} au total` : ""}</div></div>
       </div>
       {children}
+      {r.outages?.length ? <OutageList outages={r.outages} /> : null}
     </section>
   );
 }
@@ -312,7 +369,7 @@ function LastRun({ st }: { st: JobState }) {
         </div>
       </section>
       <RunSummaryCard r={r} title="Dernier lancement">
-        <ThroughputChart points={r.history || []} phases={r.phases} empty={r.copy_seconds ? "Lancement trop court pour une courbe : voir les moyennes ci-dessus." : "Aucune copie pendant ce lancement (simulation, ou rien à copier)."} />
+        <ThroughputChart points={r.history || []} phases={r.phases} outages={r.outages} empty={r.copy_seconds ? "Lancement trop court pour une courbe : voir les moyennes ci-dessus." : "Aucune copie pendant ce lancement (simulation, ou rien à copier)."} />
       </RunSummaryCard>
     </>
   );
@@ -332,6 +389,12 @@ function Settings({ name, profile, st, op }: { name: string; profile: ProfileDat
         <div><dt className="muted">Parallélisme</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}>{profile.copy?.workers ?? 8} fichiers × {profile.copy?.part_concurrency ?? 4} parts</dd></div>
         <div><dt className="muted">Planning</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}><Link to={`/profiles/${name}/planning`}>{profile.schedule?.windows?.length || 0} plage(s)</Link></dd></div>
         <div><dt className="muted">Journal</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}>{LOG_LEVELS[profile.logs?.level || "normal"]?.label}</dd></div>
+        <div><dt className="muted">Coupure source / S3</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}>
+          {(profile.resilience?.source_unavailable || "wait") === "wait" ? "attendre" : "arrêter"} / {(profile.resilience?.s3_unavailable || "wait") === "wait" ? "attendre" : "arrêter"}
+          {" "}<span className="muted" style={{ fontWeight: 400 }}>(au plus {profile.resilience?.max_wait || "24h"})</span></dd></div>
+        <div><dt className="muted">Après redémarrage</dt><dd style={{ margin: "2px 0 0", fontWeight: 600 }}>
+          {(profile.resilience?.after_restart || "auto") === "auto" ? "reprise automatique" : "reprise manuelle"}
+          {(profile.resilience?.quick_resume ?? true) ? ", rapide" : ""}</dd></div>
       </dl>
     </section>
   );
@@ -549,7 +612,7 @@ function RunsTab({ name, running, openLog }: { name: string; running: boolean; o
       </section>
       {sel && detail && (
         <RunSummaryCard r={detail} title={`Lancement du ${detail.started_at ? dateTime(Date.parse(detail.started_at) / 1000) : sel}`}>
-          <ThroughputChart points={detail.history || []} phases={detail.phases} empty="Pas de courbe pour ce lancement (simulation, ou rien à copier)." />
+          <ThroughputChart points={detail.history || []} phases={detail.phases} outages={detail.outages} empty="Pas de courbe pour ce lancement (simulation, ou rien à copier)." />
         </RunSummaryCard>
       )}
     </>

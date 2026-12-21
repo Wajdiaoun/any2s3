@@ -98,18 +98,59 @@ class JobManager:
         return self.state_dir / "jobs" / name / ".running"
 
     def resume_interrupted(self, profiles) -> list[str]:
-        """Relance les tâches que l'arrêt du service (ou un reboot) a interrompues."""
+        """Relance les tâches qu'un arrêt du service, un redémarrage ou un plantage du serveur a
+        interrompues (réglage du profil : resilience.after_restart = auto). En « manual », la tâche
+        attend un clic sur « Reprendre » ; le marqueur reste pour l'afficher."""
         resumed = []
         for marker in sorted((self.state_dir / "jobs").glob("*/.running")):
             name = marker.parent.name
             try:
-                self.start(profiles.get(name))
+                profile = profiles.get(name)
+            except Exception as exc:  # noqa: BLE001
+                log.error("reprise de %s impossible : profil illisible (%s)", name, exc)
+                continue
+            if profile.resilience.after_restart == "manual":
+                log.info("tâche %s interrompue par l'arrêt du serveur : reprise manuelle (réglage du profil)", name)
+                continue
+            try:
+                self.start(profile)
                 resumed.append(name)
-                log.info("tâche %s relancée après redémarrage du service", name)
+                log.info("tâche %s relancée après l'arrêt du serveur", name)
             except Exception as exc:  # noqa: BLE001
                 log.error("reprise de %s impossible : %s", name, exc)
                 marker.unlink(missing_ok=True)
         return resumed
+
+    def interrupted_by_restart(self, name: str) -> float | None:
+        """Heure de lancement d'une tâche coupée par un arrêt du serveur et pas encore reprise."""
+        marker = self._marker(name)
+        if self.running(name) or not marker.exists():
+            return None
+        try:
+            return float(marker.read_text().strip() or marker.stat().st_mtime)
+        except (OSError, ValueError):
+            return None
+
+    def resume_info(self, name: str) -> dict:
+        """La prochaine reprise peut-elle partir de la liste du dernier scan (sans re-parcourir) ?"""
+        jp = self.journal_path(name)
+        if not jp.exists():
+            return {"quick": False}
+        try:
+            j = J.Journal(jp, readonly=True)
+        except sqlite3.Error:
+            return {"quick": False}
+        try:
+            c = j.counts()
+            left = sum(c.get(x, (0, 0))[0] for x in (J.PENDING, J.IN_PROGRESS, J.FAILED))
+            complete = j.get_meta("scan_complete")
+            quick = bool(left and j.get_meta("run_state") in ("running", "interrupted")
+                         and complete is not None and complete == j.get_meta("scan_id"))
+            return {"quick": quick, "left": left, "scan_finished_at": j.get_meta("scan_finished_at")}
+        except sqlite3.Error:
+            return {"quick": False}
+        finally:
+            j.close()
 
     # ------------------------------------------------------------ cycle de vie
     def running(self, name: str) -> bool:
@@ -117,7 +158,7 @@ class JobManager:
         return bool(t and t.is_alive())
 
     def start(self, profile: Profile, *, retry_failed: bool = False, dry_run: bool = False,
-              on_target_change: str = "ask") -> Job:
+              on_target_change: str = "ask", full_scan: bool = False) -> Job:
         """on_target_change : que faire si la source ou la destination a changé depuis le dernier
         lancement alors que des fichiers ont déjà été copiés : « ask » (erreur TargetMismatch avec le
         détail, pour demander à l'utilisateur), « reset » (repartir de zéro) ou « keep » (même stockage)."""
@@ -135,6 +176,7 @@ class JobManager:
                     raise TargetMismatch("la source ou la destination a changé depuis le dernier lancement", info)
             client = self.client_factory(profile) if self.client_factory else None
             job = Job(profile, self.state_dir, store=self.store, client=client)
+            job.full_scan = full_scan
             self._jobs[profile.name] = job
             self._errors.pop(profile.name, None)
             marker = self._marker(profile.name)
@@ -275,6 +317,10 @@ class JobManager:
                 "scan": {**{k: v for k, v in scan.__dict__.items() if k != "errors"},
                          "errors": len(scan.errors)} if scan else None,
                 "log_level": job.profile.logs.level,
+                "outage": job.outage_view() if running else None,
+                "outages": job.outages,
+                "quick_resume": job.quick_resume,
+                "resilience": job.profile.resilience.model_dump(),
             })
             if running and not detail:   # tableau de bord : petite courbe des 2 dernières minutes
                 st["spark"] = [{"t": p["t"], "bps": p["bps"], "throttled": p["throttled"]}
@@ -290,6 +336,9 @@ class JobManager:
             if summary:
                 st.setdefault("result", self._result_view(summary, detail))
                 st["last_run"] = summary.get("finished_at")
+            st["interrupted_by_restart"] = self.interrupted_by_restart(name)
+            if detail:
+                st["resume"] = self.resume_info(name)
         st["status"] = self._status_word(st)
         return st
 
@@ -306,7 +355,7 @@ class JobManager:
     def _result_view(r: dict, detail: bool) -> dict:
         keys = ("status", "error", "seconds", "report", "run_id", "started_at", "finished_at", "files_done",
                 "files_skipped", "files_failed", "bytes_sent", "bytes_resumed", "avg_bps", "avg_files_per_sec",
-                "peak_bps", "scan_seconds", "copy_seconds", "scan")
+                "peak_bps", "scan_seconds", "copy_seconds", "scan", "outages", "quick_resume")
         out = {k: r.get(k) for k in keys}
         if detail:
             out["history"] = r.get("history") or []
@@ -396,6 +445,8 @@ class JobManager:
     @staticmethod
     def _status_word(st: dict) -> str:
         if st.get("running"):
+            if st.get("outage"):
+                return f"waiting_{st['outage']['kind']}"
             if st.get("paused"):
                 return "paused"
             if st.get("phase") in ("init", "connect"):
@@ -409,6 +460,8 @@ class JobManager:
             return "running"
         if st.get("error"):
             return "error"
+        if st.get("interrupted_by_restart"):
+            return "interrupted"
         res = (st.get("result") or {}).get("status")
         failed = (st.get("counts") or {}).get(J.FAILED, {}).get("files", 0)
         if res == "interrupted":

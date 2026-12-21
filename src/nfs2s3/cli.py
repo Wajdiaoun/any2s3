@@ -124,6 +124,7 @@ def _store(args) -> SecretStore:
 def cmd_run(args) -> int:
     profile = _load_profile(args.profile)
     job = Job(profile, args.state_dir, store=_store(args))
+    job.full_scan = args.full_scan
     interactive = sys.stdout.isatty() and not args.no_progress
     logfile = _setup_logging(job.dir, args.verbose, console=True, run_id=job.run_id, level=profile.logs.level)
 
@@ -227,6 +228,10 @@ def _live_progress(job: Job, thread: threading.Thread) -> None:
                 return Group(bar, Text("connexion au S3…" if job.phase in ("init", "connect") else "parcours de la source…"))
             return Group(bar, Text(f"parcours de la source : {ss.files} fichiers ({human_size(ss.bytes)}) dans "
                                    f"{ss.dirs} répertoires — {ss.current[-70:]}"))
+        o = job.outage_view()
+        if o:
+            return Group(bar, Text(f"{o['label']} ne répond plus depuis {int(o['seconds'])} s : {o['reason']}\n"
+                                   "copie suspendue, reprise automatique à son retour (Ctrl-C pour arrêter)"))
         live = s.progress_live
         if job.phase in ("copy", "finishing", "done"):
             bar.update(task, description="copie", total=max(job.total_bytes, 1), completed=min(live, job.total_bytes))
@@ -493,6 +498,8 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("-n", "--dry-run", action="store_true", help="scanner seulement, ne rien envoyer")
     r.add_argument("--retry-failed", action="store_true", help="remettre les échecs à zéro avant de lancer")
     r.add_argument("--reset", action="store_true", help="oublier l'état de la tâche et repartir de zéro")
+    r.add_argument("--full-scan", action="store_true",
+                   help="re-parcourir toute la source même pour une reprise (pas de reprise rapide)")
     r.add_argument("--keep-journal", action="store_true",
                    help="source/destination modifiée mais même stockage (autre adresse) : garder le suivi")
     r.add_argument("--no-progress", action="store_true", help="pas de barre de progression (une ligne / 30 s)")

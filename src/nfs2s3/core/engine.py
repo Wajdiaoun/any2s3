@@ -23,9 +23,10 @@ from ..units import parse_rate, parse_size
 from . import journal as J
 from .keys import display_path
 from .ratelimit import MemoryBudget, RateLimiter
+from .health import SourceHealth, is_network_fs, is_suspect, s3_check
 from .s3client import make_client
-from .scanner import ScanStats, scan
-from .transfer import Interrupted, Stats, TransferConfig, Uploader, describe
+from .scanner import ScanStats, SourceUnavailable, scan
+from .transfer import Interrupted, Requeued, Stats, TransferConfig, Uploader, describe, is_retriable
 
 log = logging.getLogger(__name__)
 
@@ -208,6 +209,19 @@ class History:
         return pts
 
 
+def human_duration(seconds: float) -> str:
+    s = int(max(0, seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    if s < 86400:
+        return f"{s // 3600} h {(s % 3600) // 60:02d}"
+    return f"{s // 86400} j {(s % 86400) // 3600} h"
+
+
+KIND_LABELS = {"source": "la source", "s3": "le stockage S3"}
+
 PHASE_LABELS = {
     "init": "démarrage",
     "connect": "connexion au S3",
@@ -242,6 +256,8 @@ class RunResult:
     peak_bps: float = 0.0
     phases: list = field(default_factory=list)
     history: list = field(default_factory=list)
+    outages: list = field(default_factory=list)
+    quick_resume: bool = False
 
 
 class Job:
@@ -275,6 +291,18 @@ class Job:
         self.started_at: float | None = None
         self.history = History()
         self.result: RunResult | None = None
+        self.full_scan = False                    # forcer un scan complet (pas de reprise rapide)
+        self.quick_resume = False
+        # coupures de la source ou du S3
+        self.source_health = SourceHealth(profile.source.path)
+        self.outage: dict | None = None
+        self.outages: list[dict] = []
+        self._outage_lock = threading.Lock()
+        self._healthy = threading.Event()
+        self._healthy.set()
+        self._scan_abort = threading.Event()
+        self._health_client = None
+        self.stopped_by_outage = False
 
     # ------------------------------------------------------------------ outils
     @property
@@ -384,6 +412,144 @@ class Job:
             self.limiter.set_rate(self.schedule.rate_at())
         log.info("planning modifié pendant la copie (%d plage(s))", len(model.windows))
 
+    # ------------------------------------------------------------------ coupures
+    def _health(self, kind: str) -> tuple[bool, str]:
+        if kind == "source":
+            return self.source_health.check(max_age=0)
+        if self._health_client is None:
+            if self._client is not None:
+                self._health_client = self._client
+            else:
+                self._health_client = make_client(self.profile, self.store, max_connections=2, connect_timeout=5,
+                                                  read_timeout=15, max_attempts=1)
+        d = self.profile.destination
+        return s3_check(self._health_client, d.bucket, d.prefix)
+
+    def outage_check(self, kind: str, exc: BaseException) -> bool:
+        """Erreur sur un fichier : coupure générale (True : fichier remis en file, rien en échec) ou
+        problème propre à ce fichier (False)."""
+        if self.outage is not None or self.stopped_by_outage:
+            return True
+        if self.stop.is_set():
+            return False
+        if kind == "source":
+            if not is_suspect(exc):
+                return False
+            ok, reason = self.source_health.check(max_age=0)
+        else:
+            if not is_retriable(exc):
+                return False
+            ok, reason = self._health("s3")
+        if ok:
+            return False
+        self.report_outage(kind, reason)
+        return True
+
+    def in_outage(self) -> bool:
+        return self.outage is not None
+
+    def report_outage(self, kind: str, reason: str) -> None:
+        res = self.profile.resilience
+        with self._outage_lock:
+            if self.outage is not None or self.stop.is_set():
+                return
+            self._scan_abort.set()
+            label = KIND_LABELS[kind]
+            mode = res.source_unavailable if kind == "source" else res.s3_unavailable
+            now = time.time()
+            if mode == "stop":
+                self.fatal = (f"{label[0].upper()}{label[1:]} ne répond plus ({reason}) : tâche arrêtée (réglage "
+                              "« arrêter »), aucun fichier compté en échec ; la relancer à son retour, elle reprendra "
+                              "là où elle s'est arrêtée")
+                self.outages.append({"kind": kind, "since": now, "end": now, "reason": reason, "checks": 0,
+                                     "stopped": True})
+                log.error(self.fatal)
+                self.stopped_by_outage = True
+                self.stop.set()
+                return
+            self.outage = {"kind": kind, "since": now, "reason": reason, "checks": 0,
+                           "next_check": now + res.check_seconds, "max_wait": res.max_wait_seconds}
+            self._healthy.clear()
+        limit = f", abandon après {human_duration(res.max_wait_seconds)}" if res.max_wait_seconds else ""
+        log.warning("%s ne répond plus : %s — copie suspendue, reprise automatique à son retour "
+                    "(vérification toutes les %s%s)", label[0].upper() + label[1:], reason,
+                    human_duration(res.check_seconds), limit)
+        threading.Thread(target=self._watch_outage, name=f"{self.tag}outage", daemon=True).start()
+
+    def _watch_outage(self) -> None:
+        o = self.outage
+        if o is None:
+            return
+        res = self.profile.resilience
+        label = KIND_LABELS[o["kind"]]
+        try:
+            while not self.stop.is_set():
+                if self.stop.wait(res.check_seconds):
+                    break
+                ok, reason = self._health(o["kind"])
+                o["checks"] += 1
+                now = time.time()
+                if ok:
+                    log.info("%s%s est de retour après %s de coupure : reprise de la copie", label[0].upper(),
+                             label[1:], human_duration(now - o["since"]))
+                    with self._outage_lock:
+                        self.outages.append({**o, "end": now})
+                        self.outage = None
+                    return
+                o["reason"], o["next_check"] = reason, now + res.check_seconds
+                if res.max_wait_seconds and now - o["since"] > res.max_wait_seconds:
+                    self.fatal = (f"{label[0].upper()}{label[1:]} est toujours indisponible après "
+                                  f"{human_duration(now - o['since'])} ({reason}) : tâche arrêtée, aucun fichier compté "
+                                  "en échec ; la relancer à son retour, elle reprendra là où elle s'est arrêtée")
+                    log.error(self.fatal)
+                    with self._outage_lock:
+                        self.outages.append({**o, "end": now, "stopped": True})
+                        self.outage = None
+                    self.stopped_by_outage = True
+                    self.stop.set()
+                    return
+        finally:
+            self._healthy.set()
+
+    def _source_ready(self) -> bool:
+        """Source disponible avant le scan (au démarrage du serveur, le partage n'est pas toujours monté)."""
+        ok, reason = self.source_health.check(max_age=0)
+        if ok:
+            return True
+        self.report_outage("source", reason)
+        return self.wait_healthy()
+
+    def wait_healthy(self) -> bool:
+        """Attend la fin d'une coupure. False si la tâche doit s'arrêter."""
+        while not self._healthy.wait(0.5):
+            if self.stop.is_set():
+                return False
+        return not self.stop.is_set()
+
+    def _watch_source(self) -> None:
+        """Pendant le scan et la copie : la source répond-elle toujours ? (montage « hard » figé :
+        les lectures attendent sans erreur ; seule cette vérification le voit)."""
+        every = self.profile.resilience.check_seconds
+        last = time.monotonic()
+        while not self.stop_monitor and not self.stop.is_set():
+            time.sleep(0.2)
+            if time.monotonic() - last < every:
+                continue
+            last = time.monotonic()
+            if self.outage is None and self.phase in ("scan", "copy") and not self.user_paused:
+                ok, reason = self.source_health.check(max_age=0)
+                if not ok and not self.stop_monitor:
+                    self.report_outage("source", reason)
+
+    def outage_view(self) -> dict | None:
+        o = self.outage
+        if o is None:
+            return None
+        now = time.time()
+        return {"kind": o["kind"], "label": KIND_LABELS[o["kind"]], "since": o["since"], "seconds": now - o["since"],
+                "reason": o["reason"], "checks": o["checks"], "next_check": o["next_check"],
+                "give_up_at": o["since"] + o["max_wait"] if o["max_wait"] else None}
+
     def remaining_bytes(self) -> int:
         return max(0, self.total_bytes - self.stats.progress_bytes)
 
@@ -393,11 +559,14 @@ class Job:
 
     # ------------------------------------------------------------------ cycle
     def run(self, *, dry_run: bool = False, reset: bool = False, retry_failed: bool = False,
-            retry_passes: int = 1, on_scan=None, keep_target: bool = False) -> RunResult:
+            retry_passes: int | None = None, on_scan=None, keep_target: bool = False) -> RunResult:
         t0 = time.time()
         self.started_at = t0
+        if retry_passes is None:
+            retry_passes = self.profile.resilience.retry_passes
         self._acquire_lock()
         monitor = threading.Thread(target=self._monitor, name=f"{self.tag}monitor", daemon=True)
+        watcher = threading.Thread(target=self._watch_source, name=f"{self.tag}source-watch", daemon=True)
         try:
             if reset and self.journal_path.exists():
                 for suffix in ("", "-wal", "-shm"):
@@ -408,6 +577,7 @@ class Job:
             self.journal = jrnl = J.Journal(self.journal_path)
             self.stop_monitor = False
             monitor.start()
+            watcher.start()
             try:
                 self._check_target(jrnl, keep=keep_target)
                 self.result = self._run(jrnl, dry_run=dry_run, retry_failed=retry_failed,
@@ -431,32 +601,78 @@ class Job:
         if retry_failed:
             n = jrnl.reset_failed()
             log.info("%d fichier(s) en échec remis dans la file", n)
+        stored_fs = jrnl.get_meta("source_fs")
+        if stored_fs:
+            self.source_health.expected = tuple(json.loads(stored_fs))
+        res = self.profile.resilience
+        previous = jrnl.get_meta("run_state")
         if not dry_run:
+            jrnl.set_meta("run_state", "running")
             self.set_phase("connect")
             self.client()  # identifiants et proxy validés avant un long scan
 
-        # 1. scan
-        self.set_phase("scan")
+        # reprise rapide : liste du dernier scan complet, sans re-parcourir la source
+        counts = jrnl.counts()
+        left = sum(counts.get(x, (0, 0))[0] for x in (J.PENDING, J.IN_PROGRESS, J.FAILED))
+        self.quick_resume = bool(
+            not dry_run and not retry_failed and not self.full_scan and res.quick_resume and left
+            and previous in ("running", "interrupted")
+            and jrnl.get_meta("scan_complete") is not None and jrnl.get_meta("scan_complete") == jrnl.get_meta("scan_id"))
 
-        def scan_progress(st: ScanStats) -> None:
-            self.scan_live = st
-            if on_scan:
-                on_scan(st)
+        # 1. scan (refait au retour de la source si elle tombe pendant le parcours)
+        stale: list[int] = []
+        if self.quick_resume:
+            log.info("reprise rapide : liste du scan complet du %s, %d fichier(s) restant(s) ; les fichiers apparus "
+                     "depuis seront pris en compte au prochain lancement complet",
+                     (jrnl.get_meta("scan_finished_at") or "?").replace("T", " "), left)
+            result.quick_resume = True
+            if not self._source_ready():
+                result.status = "interrupted"
+                return self._finish(jrnl, result, t0)
+        while not self.quick_resume:
+            if not self._source_ready():
+                result.status = "interrupted"
+                result.error = self.fatal
+                return self._finish(jrnl, result, t0, write=not dry_run)
+            self.set_phase("scan")
+            self._scan_abort.clear()
 
-        try:
-            sstats, stale = scan(src.path, jrnl, prefix=self.profile.destination.prefix, exclude=src.exclude,
-                                 follow_symlinks=src.follow_symlinks, min_age=src.min_age_seconds,
-                                 stop=self.stop, progress=scan_progress, thread_prefix=self.tag)
-        except InterruptedError:
-            result.status = "interrupted"
-            return self._finish(jrnl, result, t0)
-        self.scan_stats = self.scan_live = sstats
-        result.scan = asdict(sstats)
-        result.scan_seconds = sstats.seconds
-        log.info("scan terminé : %d fichiers, %d octets, %d exclus, %d reportés, %d erreurs, %.1fs",
-                 sstats.files, sstats.bytes, sstats.excluded, sstats.deferred, len(sstats.errors), sstats.seconds)
-        for err in sstats.errors[:50]:
-            log.warning("scan : %s", err)
+            def scan_progress(st: ScanStats) -> None:
+                self.scan_live = st
+                if on_scan:
+                    on_scan(st)
+
+            try:
+                sstats, stale = scan(src.path, jrnl, prefix=self.profile.destination.prefix, exclude=src.exclude,
+                                     follow_symlinks=src.follow_symlinks, min_age=src.min_age_seconds,
+                                     stop=self.stop, progress=scan_progress, thread_prefix=self.tag,
+                                     on_error=lambda exc: self.outage_check("source", exc), abort=self._scan_abort)
+            except InterruptedError:
+                result.status = "interrupted"
+                return self._finish(jrnl, result, t0, write=not dry_run)
+            except (SourceUnavailable, FileNotFoundError) as exc:
+                if self.outage is None and not self.stop.is_set():
+                    self.report_outage("source", str(exc))
+                if not self.wait_healthy():
+                    result.status = "interrupted"
+                    return self._finish(jrnl, result, t0, write=not dry_run)
+                log.info("nouveau scan de la source après son retour")
+                continue
+            break
+        if not self.quick_resume:
+            self.scan_stats = self.scan_live = sstats
+            result.scan = asdict(sstats)
+            result.scan_seconds = sstats.seconds
+            jrnl.set_meta("scan_complete", jrnl.get_meta("scan_id") or "")
+            jrnl.set_meta("scan_finished_at", datetime.now().isoformat(timespec="seconds"))
+            fs = self.source_health.current_fs()
+            if fs and is_network_fs(fs[0]):
+                jrnl.set_meta("source_fs", json.dumps(list(fs)))
+                self.source_health.expected = fs
+            log.info("scan terminé : %d fichiers, %d octets, %d exclus, %d reportés, %d erreurs, %.1fs",
+                     sstats.files, sstats.bytes, sstats.excluded, sstats.deferred, len(sstats.errors), sstats.seconds)
+            for err in sstats.errors[:50]:
+                log.warning("scan : %s", err)
         counts = jrnl.counts()
         self.total_files = sum(counts.get(s, (0, 0))[0] for s in (J.PENDING, J.IN_PROGRESS, J.FAILED))
         self.total_bytes = sum(counts.get(s, (0, 0))[1] for s in (J.PENDING, J.IN_PROGRESS, J.FAILED))
@@ -486,32 +702,41 @@ class Job:
         cp = self.profile.copy_
         budget = MemoryBudget(parse_size(cp.memory_budget))
         uploader = Uploader(client, bucket, jrnl, self.transfer_config(), self.limiter, budget, self.stats, self.stop,
-                            tag=self.tag)
+                            tag=self.tag, outage_check=self.outage_check, in_outage=self.in_outage)
         self.limiter.set_rate(self.current_rate())
         self.throughput.start(self.stats.bytes_sent, self.stats.files_finished)
         copy_t0 = time.time()
         root = os.fsencode(os.path.abspath(src.path))
         try:
-            passes = [(J.IN_PROGRESS, J.PENDING, J.FAILED)] + [(J.FAILED,)] * retry_passes
-            for i, statuses in enumerate(passes):
+            self._copy_pass(jrnl, uploader, root, (J.IN_PROGRESS, J.PENDING, J.FAILED))
+            extra = 0
+            # fichiers remis en file pendant une coupure : une passe de plus après le retour
+            while not self.stop.is_set() and extra < 1000:
+                c = jrnl.counts()
+                requeued = c.get(J.PENDING, (0, 0))[0] + c.get(J.IN_PROGRESS, (0, 0))[0]
+                if not requeued or not self.wait_healthy():
+                    break
+                log.info("%d fichier(s) remis en file pendant une coupure : nouvelle passe", requeued)
+                self._copy_pass(jrnl, uploader, root, (J.IN_PROGRESS, J.PENDING))
+                extra += 1
+            for _ in range(retry_passes):
                 if self.stop.is_set():
                     break
-                if i > 0:
-                    failed = jrnl.counts().get(J.FAILED, (0, 0))[0]
-                    if not failed:
-                        break
-                    log.info("nouvelle passe sur %d fichier(s) en échec", failed)
-                    self.stats.files_failed = 0
-                self._copy_pass(jrnl, uploader, root, statuses)
+                failed = jrnl.counts().get(J.FAILED, (0, 0))[0]
+                if not failed:
+                    break
+                log.info("nouvelle passe sur %d fichier(s) en échec", failed)
+                self.stats.files_failed = 0
+                self._copy_pass(jrnl, uploader, root, (J.FAILED,))
         finally:
             self.set_phase("finishing")
             uploader.close()
             self._sample()
         result.copy_seconds = time.time() - copy_t0
-        if self.fatal:
+        if self.fatal and not self.stopped_by_outage:
             result.status, result.error = "failed", self.fatal
         elif self.stop.is_set():
-            result.status = "interrupted"
+            result.status, result.error = "interrupted", self.fatal
         return self._finish(jrnl, result, t0)
 
     def _copy_pass(self, jrnl: J.Journal, uploader: Uploader, root: bytes, statuses: tuple[str, ...]) -> None:
@@ -524,13 +749,13 @@ class Job:
                 row = q.get()
                 if row is None:
                     return
-                if self.stop.is_set():
+                if self.stop.is_set() or not self.wait_healthy():
                     continue
                 try:
                     path = os.path.join(root, row.relpath)
                     uploader.upload(row, path)
                     self._check_breaker()
-                except Interrupted:
+                except (Interrupted, Requeued):
                     pass
                 except BaseException as exc:  # noqa: BLE001  (bug : on ne perd pas le worker en silence)
                     log.exception("erreur inattendue sur %s", display_path(row.relpath))
@@ -616,10 +841,22 @@ class Job:
         result.peak_bps = max(self.throughput.peak, result.avg_bps)
         result.phases = self.phase_timeline()
         result.history = self.history.snapshot()
+        with self._outage_lock:
+            if self.outage is not None:
+                self.outages.append({**self.outage, "end": time.time(), "stopped": True})
+                self.outage = None
+            result.outages = list(self.outages)
         if result.status == "completed" and result.files_failed:
             result.status = "failed"
+        if self.fatal and not result.error:
+            result.error = self.fatal
+        if write:
+            jrnl.set_meta("run_state", result.status)
         from ..units import human_rate, human_size
 
+        if result.outages:
+            log.info("coupures pendant ce lancement : %s", " ; ".join(
+                f"{KIND_LABELS[o['kind']]} {human_duration(o['end'] - o['since'])}" for o in result.outages))
         log.info("fin : %s en %.1f s · %d copiés, %d identiques, %d en échec · %s envoyés (moyenne %s)",
                  {"completed": "terminé", "failed": "terminé avec des échecs",
                   "interrupted": "interrompu"}.get(result.status, result.status), result.seconds,

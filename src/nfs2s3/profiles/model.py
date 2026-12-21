@@ -225,6 +225,48 @@ class Logs(_Strict):
     keep_runs: int = Field(30, ge=1, le=1000)
 
 
+class Resilience(_Strict):
+    """Coupures et redémarrages.
+
+    source_unavailable / s3_unavailable : « wait » attend le retour (vérification toutes les
+    check_every, au plus max_wait ; 0 = sans limite) puis reprend seul ; « stop » arrête la tâche,
+    reprenable à la main. Rien n'est compté en échec pendant une coupure.
+    after_restart : après un arrêt du service, un redémarrage ou un plantage du serveur, « auto »
+    relance la tâche au démarrage, « manual » attend un clic sur « Reprendre ».
+    quick_resume : une reprise après interruption repart de la liste du dernier scan complet, sans
+    re-parcourir la source (les fichiers apparus depuis sont pris au lancement complet suivant).
+    retry_passes : nouvelles tentatives des fichiers en échec, en fin de copie.
+    """
+    source_unavailable: Literal["wait", "stop"] = "wait"
+    s3_unavailable: Literal["wait", "stop"] = "wait"
+    check_every: str = "30s"
+    max_wait: str = "24h"
+    after_restart: Literal["auto", "manual"] = "auto"
+    quick_resume: bool = True
+    retry_passes: int = Field(1, ge=0, le=10)
+
+    @field_validator("check_every", "max_wait")
+    @classmethod
+    def _check_duration(cls, v):
+        parse_duration(v)
+        return v
+
+    @field_validator("check_every")
+    @classmethod
+    def _check_interval(cls, v):
+        if not 1 <= parse_duration(v) <= 3600:
+            raise ValueError("entre 1s et 1h")
+        return v
+
+    @property
+    def check_seconds(self) -> float:
+        return parse_duration(self.check_every)
+
+    @property
+    def max_wait_seconds(self) -> float:
+        return parse_duration(self.max_wait)
+
+
 class Profile(_Strict):
     version: int = PROFILE_VERSION
     name: str
@@ -234,6 +276,7 @@ class Profile(_Strict):
     copy_: Copy = Field(default_factory=Copy, alias="copy")
     schedule: Schedule = Field(default_factory=Schedule)
     logs: Logs = Field(default_factory=Logs)
+    resilience: Resilience = Field(default_factory=Resilience)
 
     @field_validator("version")
     @classmethod

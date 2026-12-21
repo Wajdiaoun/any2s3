@@ -265,3 +265,46 @@ def test_pause_resume_stop_from_ui(live_server):
         page.get_by_role("button", name="Arrêter").click()
         pw.expect(page.locator(".status").first).to_have_text("Interrompue", timeout=30000)
         browser.close()
+
+
+def test_source_outage_from_ui(live_server):
+    """Source qui disparaît pendant la copie : bandeau d'attente, reprise seule, coupure dans le bilan."""
+    base, src, endpoint, bucket = live_server
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.goto(base)
+        page.get_by_label("Utilisateur").fill("alice")
+        page.get_by_label("Mot de passe").fill(PWD)
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+        body = {"source": {"path": str(src)},
+                "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "coupure/", "credentials": "env"},
+                "copy": {"workers": 1, "part_concurrency": 1, "part_size": "5MiB", "multipart_threshold": "8MiB",
+                         "memory_budget": "64MiB", "rate": "2MiB/s"},
+                "resilience": {"check_every": "1s"}}
+        assert page.request.put(f"{base}/api/profiles/coupure", data=body, headers={"X-Requested-With": "nfs2s3"}).ok
+        page.goto(f"{base}/profiles/coupure/edit")
+        pw.expect(page.get_by_label("Si la source ne répond plus")).to_have_value("wait")
+        pw.expect(page.get_by_label("Vérifier toutes les")).to_have_value("1s")
+        page.goto(f"{base}/jobs/coupure")
+        page.get_by_role("button", name="Lancer").click()
+        pw.expect(page.locator("ul.activity")).to_contain_text("envoi", timeout=15000)
+        away = src.parent / "ailleurs"
+        os.rename(src, away)
+        try:
+            banner = page.get_by_role("alert").filter(has_text="ne répond plus")
+            pw.expect(banner).to_contain_text("La source ne répond plus", timeout=15000)
+            pw.expect(banner).to_contain_text("reprendra seule")
+            pw.expect(page.locator(".status").first).to_have_text("Source indisponible")
+            time.sleep(2)
+            shot(page, "10-coupure-source")
+        finally:
+            os.rename(away, src)
+        pw.expect(page.locator(".status").first).to_have_text("Terminée", timeout=90000)
+        pw.expect(page.get_by_text("Coupures pendant ce lancement")).to_be_visible()
+        shot(page, "11-coupure-bilan")
+        assert not errors, errors
+        browser.close()

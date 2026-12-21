@@ -65,6 +65,7 @@ class StartIn(BaseModel):
     retry_failed: bool = False
     dry_run: bool = False
     on_target_change: Literal["ask", "reset", "keep"] = "ask"
+    full_scan: bool = False
 
 
 class SimulateIn(BaseModel):
@@ -309,13 +310,15 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_start(name: str, body: StartIn = StartIn(), user: User = Depends(operator)):
         p = get_profile(name)
         try:
-            jobs.start(p, retry_failed=body.retry_failed, dry_run=body.dry_run, on_target_change=body.on_target_change)
+            jobs.start(p, retry_failed=body.retry_failed, dry_run=body.dry_run, on_target_change=body.on_target_change,
+                       full_scan=body.full_scan)
         except JobLocked as exc:
             raise HTTPException(409, str(exc))
         except TargetMismatch as exc:
             raise HTTPException(409, {"code": "target_changed", "message": str(exc), **exc.info})
         db.audit(user.username, "job_start", name, {"retry_failed": body.retry_failed, "dry_run": body.dry_run,
-                                                    "on_target_change": body.on_target_change})
+                                                    "on_target_change": body.on_target_change,
+                                                    "full_scan": body.full_scan})
         return jobs.state(name)
 
     @app.post("/api/jobs/{name}/reset")

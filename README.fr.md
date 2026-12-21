@@ -6,7 +6,7 @@
 
 Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (Scality RING / ARTESCA, MinIO, AWS…) **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.5 : le moteur, la commande `nfs2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.6 : le moteur, la commande `nfs2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -17,7 +17,8 @@ Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (
 - **Idempotent** : relancer la même commande ne renvoie que ce qui manque ou a changé. Un objet déjà identique sur S3 (taille + date) est ignoré.
 - **Dates d'origine conservées** : S3 date chaque objet du jour de son envoi (`Last-Modified`, non modifiable). La date de modification d'origine est donc gardée dans les métadonnées de l'objet, `x-amz-meta-mtime`, en secondes depuis 1970 au format de rclone (qui la restaure). Avec `copy.preserve_metadata` (activé par défaut) : aussi `btime` (date de création, si le système de fichiers la fournit : xfs, ext4 oui ; NFS selon le serveur), `atime`, `ctime`, `uid`, `gid` et `mode`.
 - **Mémoire bornée** (`memory_budget`) quelle que soit la taille des fichiers : les parts plus grosses que le budget sont lues et envoyées en flux.
-- **Coupe-circuit** : si S3 devient injoignable, la tâche s'arrête proprement au lieu d'épuiser les essais sur des milliers de fichiers.
+- **Coupures de la source ou du S3** : si la source (serveur NFS arrêté, partage démonté, réseau coupé, montage figé) ou le S3 (maintenance, panne) ne répond plus, aucun fichier n'est compté en échec : les fichiers en cours sont remis dans la file, et selon le profil la tâche attend le retour puis reprend seule, ou s'arrête pour une reprise manuelle. Une erreur sur un seul fichier (fichier abîmé, supprimé) reste un échec ordinaire : la racine de la source, ou le S3, est vérifiée pour faire la différence.
+- **Redémarrage ou plantage du serveur nfs2s3** : la tâche reprend au démarrage (ou attend un clic, selon le profil) à la part près, sans renvoyer ce qui est déjà copié, et par défaut sans re-parcourir toute la source (reprise rapide).
 
 ### Taille des fichiers
 
@@ -63,7 +64,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf nfs2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./nfs2s3-0.5.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./nfs2s3-0.6.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo nfs2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now nfs2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -73,6 +74,33 @@ Le paquet crée l'utilisateur système `nfs2s3`, le service `nfs2s3.service` (du
 Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) (construit et testé dans Rocky Linux 9 par GitHub Actions), ou se construit à la main : `packaging/rpm/build-rpm.sh` (python3, pip et rpmbuild suffisent, sur n'importe quel Linux).
 
 Sans RPM : `pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"` dans un environnement Python 3.11 ou 3.12.
+
+## Coupures et reprise
+
+Réglages du profil (section 6 du formulaire, ou `resilience:` dans le YAML) :
+
+| Réglage | Valeurs | Défaut |
+|---|---|---|
+| Si la source ne répond plus | attendre son retour puis reprendre seul / arrêter la tâche | attendre |
+| Si le S3 ne répond plus | attendre son retour puis reprendre seul / arrêter la tâche | attendre |
+| Vérifier toutes les | de 1s à 1h | 30s |
+| Attendre au plus | durée, `0` = sans limite ; ensuite arrêt (reprenable) | 24h |
+| Après un redémarrage ou un plantage du serveur | reprendre automatiquement / attendre une reprise manuelle | automatique |
+| Reprise rapide | reprendre avec la liste du dernier scan complet, sans re-parcourir la source | oui |
+| Nouvelles tentatives des fichiers en échec | 0 à 10 passes en fin de copie | 1 |
+
+Comment c'est détecté :
+- la source est surveillée pendant le scan et la copie (lecture de sa racine, dans un fil à part et avec un délai : un montage NFS `hard` figé ne bloque jamais la tâche) ; une erreur de lecture sur un fichier déclenche aussi une vérification ;
+- un partage NFS non remonté (après un redémarrage, le répertoire vide du disque local reste à sa place) est reconnu : le type et l'origine du montage sont enregistrés au premier scan ;
+- si le serveur redémarre avant que le partage soit monté, la tâche attend la source au lieu de la croire vide ; une source vide alors que des fichiers étaient connus ne marque jamais ces fichiers comme disparus ;
+- une coupure en plein scan fait refaire le scan au retour de la source ;
+- le S3 est vérifié par une liste d'un objet ; une réponse d'erreur S3 (403, 404) compte comme « joignable ».
+
+Pendant une coupure, l'interface affiche depuis quand, la raison, la prochaine vérification et l'heure d'abandon ; le graphique hachure la période, et le bilan de chaque lancement liste ses coupures. Un montage `hard` (recommandé pour la source) attend le serveur NFS : la lecture reprend exactement où elle en était.
+
+Reprise rapide : après une interruption (arrêt, coupure, redémarrage), la tâche reprend la liste du dernier scan complet au lieu de re-parcourir des millions de fichiers. Un fichier modifié entre-temps est détecté au moment de sa copie et recopié ; les fichiers apparus depuis sont pris en compte au lancement complet suivant, ou tout de suite avec « Reprendre avec un scan complet » (`nfs2s3 run --full-scan`).
+
+Le réglage serveur `resume_on_start: false` (`/etc/nfs2s3/server.yaml`) désactive toute reprise automatique au démarrage, quels que soient les profils.
 
 ## Interface web
 
@@ -154,6 +182,14 @@ copy:
 logs:
   level: files                    # errors | normal | files (une ligne par fichier) | debug
   keep_runs: 30                   # lancements gardés (journaux et rapports)
+resilience:
+  source_unavailable: wait        # wait (attendre puis reprendre seul) | stop
+  s3_unavailable: wait
+  check_every: 30s
+  max_wait: 24h                   # 0 : sans limite
+  after_restart: auto             # auto | manual
+  quick_resume: true              # reprise sans nouveau scan
+  retry_passes: 1
 schedule:
   timezone: Europe/Paris
   windows:
@@ -168,7 +204,7 @@ Un profil ne contient aucun secret : il s'exporte (`nfs2s3 profile export`) et s
 
 | Commande | Rôle |
 |---|---|
-| `nfs2s3 run PROFIL` | lancer ou reprendre (`--dry-run`, `--retry-failed`, `--reset`, `--keep-journal`, `--no-progress`) |
+| `nfs2s3 run PROFIL` | lancer ou reprendre (`--dry-run`, `--retry-failed`, `--reset`, `--keep-journal`, `--full-scan`, `--no-progress`) |
 | `nfs2s3 status PROFIL` | état de la tâche (`--json`) |
 | `nfs2s3 failed PROFIL` | fichiers en échec et leur cause |
 | `nfs2s3 test PROFIL` | test pas à pas : source, DNS, port, TLS, proxy, identifiants, droits, ETag, avec conseils |

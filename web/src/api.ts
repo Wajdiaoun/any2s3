@@ -64,6 +64,12 @@ export interface ActiveFile {
 }
 export interface HistoryPoint { t: number; dt?: number; bps: number; fps?: number; throttled: boolean; limit?: number | null }
 export interface PhaseSpan { phase: string; label: string; start: number; end: number | null }
+export interface Outage { kind: "source" | "s3"; since: number; end?: number; reason: string; checks: number; stopped?: boolean }
+export interface OutageLive { kind: "source" | "s3"; label: string; since: number; seconds: number; reason: string; checks: number; next_check: number; give_up_at: number | null }
+export interface Resilience {
+  source_unavailable?: "wait" | "stop"; s3_unavailable?: "wait" | "stop"; check_every?: string; max_wait?: string;
+  after_restart?: "auto" | "manual"; quick_resume?: boolean; retry_passes?: number;
+}
 export interface ScanLive { files: number; bytes: number; excluded: number; deferred: number; dirs: number; errors: number; seconds: number; current: string }
 
 export interface RunSummary {
@@ -71,7 +77,7 @@ export interface RunSummary {
   started_at?: string; finished_at?: string; files_done?: number; files_skipped?: number; files_failed?: number;
   bytes_sent?: number; bytes_resumed?: number; avg_bps?: number; avg_files_per_sec?: number; peak_bps?: number;
   scan_seconds?: number; copy_seconds?: number; scan?: { files: number; bytes: number; dirs: number } | null;
-  history?: HistoryPoint[]; phases?: PhaseSpan[]; has_log?: boolean;
+  history?: HistoryPoint[]; phases?: PhaseSpan[]; has_log?: boolean; outages?: Outage[]; quick_resume?: boolean;
 }
 
 export interface JobState {
@@ -110,6 +116,12 @@ export interface JobState {
   history?: HistoryPoint[];
   spark?: HistoryPoint[];
   phases?: PhaseSpan[];
+  outage?: OutageLive | null;
+  outages?: Outage[];
+  quick_resume?: boolean;
+  resilience?: Resilience;
+  interrupted_by_restart?: number | null;
+  resume?: { quick: boolean; left?: number; scan_finished_at?: string | null };
   result?: RunSummary;
   last_run?: string;
 }
@@ -144,6 +156,7 @@ export interface ProfileData {
   };
   schedule?: { timezone?: string; windows?: Window[] };
   logs?: { level?: string; keep_runs?: number };
+  resilience?: Resilience;
 }
 
 export interface FileRow {
