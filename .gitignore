@@ -5,6 +5,6 @@ build/
 dist/
 .venv/
 .pytest_cache/
-nfs2s3_logs/
+any2s3_logs/
 web/node_modules/
 dist/

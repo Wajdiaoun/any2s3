@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "nfs2s3"
+name = "any2s3"
 version = "0.6.0"
 description = "Migration robuste de données fichier (NFS, SMB, local) vers S3 : reprise, planification, vérification d'intégrité"
 readme = "README.md"
@@ -30,16 +30,17 @@ web = ["fastapi>=0.100", "uvicorn>=0.23"]
 test = ["pytest>=7", "moto[server]>=5", "fastapi>=0.100", "uvicorn>=0.23", "httpx>=0.24", "pyyaml>=5.4", "playwright>=1.40"]
 
 [project.scripts]
-nfs2s3 = "nfs2s3.cli:main"
+any2s3 = "any2s3.cli:main"
+nfs2s3 = "any2s3.cli:main"   # ancien nom, gardé pour les scripts existants
 
 [project.urls]
-Homepage = "https://github.com/Wajdiaoun/nfs2s3"
+Homepage = "https://github.com/Wajdiaoun/any2s3"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-"nfs2s3.web" = ["static/*", "static/assets/*"]
+"any2s3.web" = ["static/*", "static/assets/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

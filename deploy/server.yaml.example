@@ -1,4 +1,4 @@
-# /var/lib/nfs2s3/server.yaml — réglages de l'interface web
+# /var/lib/any2s3/server.yaml — réglages de l'interface web
 host: 127.0.0.1          # nginx en frontal ; 0.0.0.0 pour un accès direct (déconseillé sans HTTPS)
 port: 8080
 secure_cookies: true     # true derrière HTTPS

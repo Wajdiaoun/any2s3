@@ -319,7 +319,7 @@ export default function ProfileEdit() {
                 <input id="mw" value={v("resilience.max_wait") || "24h"} onChange={set("resilience.max_wait")} />
                 <div className="hint">Ensuite la tâche s'arrête (reprenable). 0 : attendre sans limite.</div>{err("resilience.max_wait")}
               </div>
-              <div className="field"><label htmlFor="ar">Après un redémarrage ou un plantage du serveur nfs2s3</label>
+              <div className="field"><label htmlFor="ar">Après un redémarrage ou un plantage du serveur any2s3</label>
                 <select id="ar" value={v("resilience.after_restart") || "auto"} onChange={set("resilience.after_restart")}>
                   <option value="auto">Reprendre automatiquement</option>
                   <option value="manual">Attendre une reprise manuelle</option>

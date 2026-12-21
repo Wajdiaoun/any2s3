@@ -1,0 +1,2 @@
+État créé par nfs2s3 0.6.0 (dernière version sous l'ancien nom), pour vérifier qu'any2s3 le relit :
+compte « admin » (mot de passe ancien-mot-de-passe-06), secrets « s3-prod » et « proxy-corp ».

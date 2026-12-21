@@ -13,7 +13,7 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "X-Requested-With": "nfs2s3" };
+  const headers: Record<string, string> = { "X-Requested-With": "any2s3" };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {
     method,
@@ -25,7 +25,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const data = ctype.includes("application/json") ? await res.json() : await res.text();
   if (!res.ok) {
     if (res.status === 401 && path !== "/api/auth/login" && path !== "/api/auth/me") {
-      window.dispatchEvent(new Event("nfs2s3:logout"));
+      window.dispatchEvent(new Event("any2s3:logout"));
     }
     const detail = typeof data === "object" && data ? (data as { detail?: unknown }).detail : data;
     if (Array.isArray(detail)) {

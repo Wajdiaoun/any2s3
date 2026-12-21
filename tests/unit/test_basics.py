@@ -10,16 +10,16 @@ from zoneinfo import ZoneInfo
 import pytest
 from pydantic import ValidationError
 
-from nfs2s3.cli import TEMPLATE
-from nfs2s3.core import journal as J
-from nfs2s3.core.keys import Excluder, KeyError_, relpath_to_key
-from nfs2s3.core.ratelimit import MemoryBudget, RateLimiter, ThrottledReader
-from nfs2s3.core.s3client import _proxy_url, host_bypasses_proxy
-from nfs2s3.core.transfer import TooLarge, TransferConfig, plan_part_size
-from nfs2s3.profiles.model import Profile, expand_days
-from nfs2s3.scheduler import Schedule
-from nfs2s3.secrets import SecretStore
-from nfs2s3.units import parse_duration, parse_rate, parse_size
+from any2s3.cli import TEMPLATE
+from any2s3.core import journal as J
+from any2s3.core.keys import Excluder, KeyError_, relpath_to_key
+from any2s3.core.ratelimit import MemoryBudget, RateLimiter, ThrottledReader
+from any2s3.core.s3client import _proxy_url, host_bypasses_proxy
+from any2s3.core.transfer import TooLarge, TransferConfig, plan_part_size
+from any2s3.profiles.model import Profile, expand_days
+from any2s3.scheduler import Schedule
+from any2s3.secrets import SecretStore
+from any2s3.units import parse_duration, parse_rate, parse_size
 
 MiB, GiB, TiB = 1 << 20, 1 << 30, 1 << 40
 

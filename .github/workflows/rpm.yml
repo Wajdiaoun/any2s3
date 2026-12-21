@@ -45,7 +45,7 @@ jobs:
           packaging/rpm/build-rpm.sh "$REL"
       - uses: actions/upload-artifact@v4
         with:
-          name: nfs2s3-rpm
+          name: any2s3-rpm
           path: dist/*.rpm
 
   install-rocky9:
@@ -55,32 +55,69 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: nfs2s3-rpm
+          name: any2s3-rpm
       - name: Installation (dnf, comme sur RHEL 9)
-        run: dnf install -y ./nfs2s3-*.rpm
+        run: dnf install -y ./any2s3-*.rpm
       - name: Commande et interface web
         run: |
           set -e
-          nfs2s3 --version
-          NFS2S3_PASSWORD=motdepasse-solide nfs2s3 user add admin --role admin
-          test "$(stat -c %U /var/lib/nfs2s3/server.db)" = nfs2s3
-          nfs2s3 serve &
+          any2s3 --version
+          ANY2S3_PASSWORD=motdepasse-solide any2s3 user add admin --role admin
+          test "$(stat -c %U /var/lib/any2s3/server.db)" = any2s3
+          any2s3 serve &
           for i in $(seq 1 30); do curl -sf localhost:8080/api/health && break; sleep 1; done
-          curl -sf -c cj -H 'X-Requested-With: nfs2s3' -H 'Content-Type: application/json' \
+          curl -sf -c cj -H 'X-Requested-With: any2s3' -H 'Content-Type: application/json' \
                -d '{"username":"admin","password":"motdepasse-solide"}' localhost:8080/api/auth/login
           curl -sf -b cj localhost:8080/api/auth/me
           curl -sf localhost:8080/ | grep -q '<div id="root">'
       - name: Désinstallation (les données restent)
         run: |
           set -e
-          rpm -e nfs2s3
-          test -f /var/lib/nfs2s3/server.db
+          rpm -e any2s3
+          test -f /var/lib/any2s3/server.db
+
+  # Passage réel de nfs2s3 0.6.0 (dernière version sous l'ancien nom) à any2s3, dans un
+  # Rocky Linux 9 démarré avec systemd : service en marche, copie en cours pendant la mise à jour.
+  upgrade-from-nfs2s3:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: any2s3-rpm
+          path: dist
+      - name: RPM nfs2s3 0.6.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download v0.6.0 --repo "$GITHUB_REPOSITORY" -p 'nfs2s3-*.rpm' -D old
+      - name: Rocky Linux 9 avec systemd
+        run: |
+          mkdir -p /tmp/r9
+          printf '%s\n' 'FROM rockylinux:9' \
+            'RUN dnf install -y -q systemd procps-ng python3.11 && dnf clean all' \
+            'CMD ["/usr/sbin/init"]' > /tmp/r9/Dockerfile
+          docker build -q -t r9-systemd /tmp/r9
+          docker run -d --name r9 --privileged --cgroupns=host \
+            -v /sys/fs/cgroup:/sys/fs/cgroup:rw -v "$PWD:/w" r9-systemd
+          for i in $(seq 1 60); do
+            s="$(docker exec r9 systemctl is-system-running 2>/dev/null || true)"
+            case "$s" in running|degraded) break ;; esac
+            sleep 1
+          done
+          docker exec r9 systemctl is-system-running || true
+      - name: nfs2s3 en service, copie en cours, mise à jour vers any2s3
+        run: docker exec r9 bash /w/packaging/rpm/test-upgrade.sh "/w/$(ls old/nfs2s3-*.rpm)" "/w/$(ls dist/any2s3-*.rpm)"
+      - name: Journal du service (en cas d'échec)
+        if: failure()
+        run: docker exec r9 journalctl --no-pager -n 200 || true
 
   # L'ISO et l'OVA ne sont plus construites à chaque version : workflow « ISO » à lancer à la main
   # (onglet Actions) quand une version est validée.
   release:
-    needs: [build, install-rocky9]
-    if: needs.build.outputs.publish == 'true'
+    needs: [build, install-rocky9, upgrade-from-nfs2s3]
+    if: needs.build.outputs.publish == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -88,7 +125,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
-          name: nfs2s3-rpm
+          name: any2s3-rpm
       - name: Notes de version (section du CHANGELOG)
         env:
           V: ${{ needs.build.outputs.version }}
@@ -98,14 +135,15 @@ jobs:
 
           ---
           **Téléchargements**
-          - \`nfs2s3-$V-1.el9.x86_64.rpm\` : paquet pour un RHEL / Rocky / Alma 9 existant (\`sudo dnf install ./nfs2s3-$V-1.el9.x86_64.rpm\`).
-          - Machine installée avec l'ISO ou l'OVA d'une version précédente : installer ce RPM suffit (\`sudo dnf install ./nfs2s3-$V-1.el9.x86_64.rpm\`), le service redémarre et les copies en cours reprennent.
+          - \`any2s3-$V-1.el9.x86_64.rpm\` : paquet pour un RHEL / Rocky / Alma 9 existant (\`sudo dnf install ./any2s3-$V-1.el9.x86_64.rpm\`).
+          - Serveur où nfs2s3 (0.6 et avant) est installé : installer ce RPM suffit, il remplace nfs2s3 et reprend son utilisateur, ses réglages, ses comptes, ses secrets et les copies en cours (\`sudo dnf install ./any2s3-$V-1.el9.x86_64.rpm\`).
+          - Machine installée avec l'ISO ou l'OVA d'une version précédente : installer ce RPM suffit (\`sudo dnf install ./any2s3-$V-1.el9.x86_64.rpm\`), le service redémarre et les copies en cours reprennent.
           EOF
           cat notes.md
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ needs.build.outputs.version }}
           target_commitish: ${{ github.sha }}
-          name: nfs2s3 ${{ needs.build.outputs.version }}
+          name: any2s3 ${{ needs.build.outputs.version }}
           body_path: notes.md
-          files: nfs2s3-*.rpm
+          files: any2s3-*.rpm

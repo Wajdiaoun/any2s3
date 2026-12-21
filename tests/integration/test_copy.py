@@ -9,10 +9,10 @@ import time
 
 import pytest
 
-from nfs2s3.core import journal as J
-from nfs2s3.core.engine import Job, TargetMismatch
-from nfs2s3.profiles.model import Profile
-from nfs2s3.secrets import SecretStore
+from any2s3.core import journal as J
+from any2s3.core.engine import Job, TargetMismatch
+from any2s3.profiles.model import Profile
+from any2s3.secrets import SecretStore
 
 from ..conftest import FlakyProxy, HttpForwardProxy, write_file
 
@@ -277,7 +277,7 @@ def test_source_modified_during_copy_is_not_validated(tmp_path, s3, bucket, make
 
 def test_target_change(tree, s3, bucket, make_profile, tmp_path):
     """Destination modifiée : acceptée si rien n'a été copié, sinon décision explicite."""
-    from nfs2s3.core.engine import target_change
+    from any2s3.core.engine import target_change
 
     state = tmp_path / "state"
     p = make_profile(tree)

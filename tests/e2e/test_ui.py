@@ -1,6 +1,6 @@
 """Parcours complet dans un vrai navigateur : connexion, profil, test, copie, planning, administration.
 
-Demande Playwright et Chrome/Chromium ; ignoré sinon. NFS2S3_UI_SHOTS=<dossier> enregistre des captures.
+Demande Playwright et Chrome/Chromium ; ignoré sinon. ANY2S3_UI_SHOTS=<dossier> enregistre des captures.
 """
 
 from __future__ import annotations
@@ -18,13 +18,13 @@ from ..conftest import write_file
 
 pw = pytest.importorskip("playwright.sync_api")
 CHROME = shutil.which("google-chrome") or shutil.which("chromium") or shutil.which("chromium-browser")
-STATIC = Path(__file__).resolve().parents[2] / "src" / "nfs2s3" / "web" / "static" / "index.html"
+STATIC = Path(__file__).resolve().parents[2] / "src" / "any2s3" / "web" / "static" / "index.html"
 pytestmark = [
     pytest.mark.slow,
     pytest.mark.skipif(not CHROME, reason="Chrome/Chromium introuvable"),
     pytest.mark.skipif(not STATIC.exists(), reason="interface non construite (npm run build dans web/)"),
 ]
-SHOTS = os.environ.get("NFS2S3_UI_SHOTS")
+SHOTS = os.environ.get("ANY2S3_UI_SHOTS")
 PWD = "motdepasse-solide"
 
 
@@ -32,8 +32,8 @@ PWD = "motdepasse-solide"
 def live_server(tmp_path, s3_endpoint, bucket):
     import uvicorn
 
-    from nfs2s3.web.app import create_app
-    from nfs2s3.web.store import ServerConfig, ServerDB
+    from any2s3.web.app import create_app
+    from any2s3.web.store import ServerConfig, ServerDB
 
     state = tmp_path / "state"
     db = ServerDB(state / "server.db")
@@ -74,6 +74,10 @@ def test_full_journey(live_server, s3):
 
         # connexion
         page.goto(base)
+        fav = page.request.get(f"{base}/favicon.svg")
+        assert fav.ok and "svg" in fav.headers["content-type"] and "#2F80ED" in fav.text()
+        assert page.request.get(f"{base}/apple-touch-icon.png").ok
+        assert page.locator("link[rel=icon]").get_attribute("href") == "/favicon.svg"
         page.get_by_label("Utilisateur").fill("alice")
         page.get_by_label("Mot de passe").fill("faux-mot-de-passe")
         page.get_by_role("button", name="Se connecter").click()
@@ -111,7 +115,7 @@ def test_full_journey(live_server, s3):
         pw.expect(page.get_by_text("1 problème à corriger")).to_be_visible(timeout=15000)
         assert time.time() - t0 < 12
         pw.expect(page.locator("ul.probe li.fail")).to_contain_text("fermé")
-        pw.expect(page.locator("ul.probe li.fail .advice")).to_contain_text("nfs2s3 lui-même")
+        pw.expect(page.locator("ul.probe li.fail .advice")).to_contain_text("any2s3 lui-même")
         shot(page, "02a-test-echec")
         page.get_by_label("Endpoint").fill(endpoint)
         page.get_by_role("button", name="Relancer le test").click()
@@ -152,7 +156,7 @@ def test_full_journey(live_server, s3):
         # destination modifiée après une copie : la question est posée
         prof = page.request.get(f"{base}/api/profiles/projets").json()
         prof["destination"]["prefix"] = "ui2/"
-        assert page.request.put(f"{base}/api/profiles/projets", data=prof, headers={"X-Requested-With": "nfs2s3"}).ok
+        assert page.request.put(f"{base}/api/profiles/projets", data=prof, headers={"X-Requested-With": "any2s3"}).ok
         page.reload()
         page.get_by_role("button", name="Lancer / reprendre").click()
         dlg = page.get_by_role("dialog")
@@ -243,7 +247,7 @@ def test_pause_resume_stop_from_ui(live_server):
                 "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "lent/", "credentials": "env"},
                 "copy": {"workers": 1, "part_concurrency": 1, "part_size": "5MiB", "multipart_threshold": "8MiB",
                          "memory_budget": "64MiB", "rate": "1MiB/s"}}
-        r = page.request.put(f"{base}/api/profiles/lent", data=body, headers={"X-Requested-With": "nfs2s3"})
+        r = page.request.put(f"{base}/api/profiles/lent", data=body, headers={"X-Requested-With": "any2s3"})
         assert r.ok, r.text()
         page.goto(f"{base}/jobs/lent")
         page.get_by_role("button", name="Lancer").click()
@@ -285,7 +289,7 @@ def test_source_outage_from_ui(live_server):
                 "copy": {"workers": 1, "part_concurrency": 1, "part_size": "5MiB", "multipart_threshold": "8MiB",
                          "memory_budget": "64MiB", "rate": "2MiB/s"},
                 "resilience": {"check_every": "1s"}}
-        assert page.request.put(f"{base}/api/profiles/coupure", data=body, headers={"X-Requested-With": "nfs2s3"}).ok
+        assert page.request.put(f"{base}/api/profiles/coupure", data=body, headers={"X-Requested-With": "any2s3"}).ok
         page.goto(f"{base}/profiles/coupure/edit")
         pw.expect(page.get_by_label("Si la source ne répond plus")).to_have_value("wait")
         pw.expect(page.get_by_label("Vérifier toutes les")).to_have_value("1s")

@@ -1,10 +1,10 @@
-# nfs2s3 compared with other tools
+# any2s3 compared with other tools
 
 🇬🇧 English | 🇫🇷 [Français](COMPARAISON.md)
 
-*Snapshot: December 2026, compared with nfs2s3 0.6. Other tools evolve: check their documentation before deciding.*
+*Snapshot: December 2026, compared with any2s3 0.6. Other tools evolve: check their documentation before deciding.*
 
-nfs2s3 targets one need: **moving a file share (NFS, mounted SMB, local disk) to on-premises S3 storage** (Scality RING / ARTESCA, MinIO, Ceph…), with a web UI, no license, and an offline install on RHEL 9. This page places it among existing tools, with its strengths and limits.
+any2s3 targets one need: **moving a file share (NFS, mounted SMB, local disk) to on-premises S3 storage** (Scality RING / ARTESCA, MinIO, Ceph…), with a web UI, no license, and an offline install on RHEL 9. This page places it among existing tools, with its strengths and limits.
 
 ## Tool families
 
@@ -31,7 +31,7 @@ nfs2s3 targets one need: **moving a file share (NFS, mounted SMB, local disk) to
 
 ## Comparison table
 
-| | **nfs2s3 0.6** | rclone + web UI | mc / s5cmd | AWS DataSync | Datadobi / Komprise |
+| | **any2s3 0.6** | rclone + web UI | mc / s5cmd | AWS DataSync | Datadobi / Komprise |
 |---|---|---|---|---|---|
 | On-prem NFS → S3 | ✅ | ✅ | ✅ | ❌ without AWS | ✅ |
 | Full web UI (tracking, history) | ✅ | Partial | ❌ | ✅ (AWS console) | ✅ |
@@ -49,12 +49,12 @@ nfs2s3 targets one need: **moving a file share (NFS, mounted SMB, local disk) to
 
 ## When to use what
 
-- **nfs2s3**: an infrastructure team migrating a NAS to on-premises S3, with no license budget, wanting a UI to track and resume the copy without watching a terminal, and an install with no internet access.
+- **any2s3**: an infrastructure team migrating a NAS to on-premises S3, with no license budget, wanting a UI to track and resume the copy without watching a terminal, and an install with no internet access.
 - **rclone / s5cmd / mc**: an admin comfortable with the command line, a one-off copy, or maximum throughput on millions of small files.
 - **AWS DataSync**: the destination is AWS.
 - **Datadobi / Komprise**: hundreds of TB or billions of files, SMB ACLs to preserve, contractual chain-of-custody requirements and vendor support.
 
-## Known limits of nfs2s3 and roadmap ideas
+## Known limits of any2s3 and roadmap ideas
 
 | Limit | Idea |
 |---|---|

@@ -31,11 +31,18 @@ export function Icon({ name, size: s = 18, color = "currentColor", label }: { na
   );
 }
 
-export function Logo() {
+/** Logo « Confluence » : plusieurs flux (NFS, SMB, S3…) qui se rejoignent dans un seau S3.
+ *  « dark » : sur fond sombre (menu), pastille bleue ; « light » : sur fond clair, pastille bleu nuit. */
+export function Logo({ size = 30, variant = "dark" }: { size?: number; variant?: "dark" | "light" }) {
+  const dark = variant === "dark";
   return (
-    <svg width="28" height="28" viewBox="0 0 28 28" aria-hidden="true">
-      <rect x="2" y="2" width="24" height="24" rx="7" fill="#2F8CFF" />
-      <path d="M8 17l4-6 4 4 4-6" stroke="#fff" strokeWidth="2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+    <svg width={size} height={size} viewBox="0 0 64 64" aria-hidden="true" style={{ flex: "none" }}>
+      <rect width="64" height="64" rx="15" fill={dark ? "#2F80ED" : "#0F1B2D"} />
+      <path d="M11 19 C 24 19, 26 32, 39 32" fill="none" stroke={dark ? "#FFFFFF" : "#38BDF8"} strokeWidth="5" strokeLinecap="round" />
+      <path d="M11 32 L 39 32" fill="none" stroke="#FFFFFF" strokeWidth="5" strokeLinecap="round" />
+      <path d="M11 45 C 24 45, 26 32, 39 32" fill="none" stroke={dark ? "#FFFFFF" : "#5B8DEF"} strokeWidth="5" strokeLinecap="round" />
+      <path d="M40 22 H 55 L 53 44 Q 47.5 47 42 44 Z" fill={dark ? "#0F1B2D" : "#2F80ED"} />
+      {!dark && <ellipse cx="47.5" cy="22" rx="7.5" ry="2.6" fill="#8CC4FF" />}
     </svg>
   );
 }

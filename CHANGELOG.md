@@ -1,6 +1,21 @@
 # Historique des versions
 
-Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
+Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
+
+## [0.7.0] - 2026-12-21
+
+### Changé
+- **nfs2s3 devient any2s3**, pour préparer d'autres types de sources (SMB/CIFS, S3 vers S3). Nouveau nom pour la commande, le paquet RPM (`any2s3-0.7.0-1.el9.x86_64.rpm`), le service, l'utilisateur système, les répertoires (`/etc/any2s3`, `/var/lib/any2s3`), les variables (`ANY2S3_*`) et le dépôt GitHub (les anciennes adresses redirigent).
+- **Nouveau logo** (plusieurs flux qui se rejoignent dans un seau S3) : menu, page de connexion, icône d'onglet du navigateur et d'écran d'accueil, README.
+
+### Mise à jour depuis nfs2s3
+- Installer le RPM any2s3 sur un serveur nfs2s3 suffit : il remplace le paquet nfs2s3 et reprend son utilisateur (renommé, même UID/GID et mêmes groupes : les droits sur les sources restent valables), ses réglages (`server.yaml` modifié, fichier `env`), ses comptes, ses secrets chiffrés, ses profils, ses journaux de copie et son historique. Le service est réactivé et redémarré s'il l'était ; une copie en cours reprend à la part près. Des liens sont laissés à `/var/lib/nfs2s3` et `/etc/nfs2s3`.
+- Restent valables : la commande `nfs2s3`, `systemctl … nfs2s3` (alias du service), les variables `NFS2S3_*`, l'en-tête `X-Requested-With: nfs2s3` des scripts qui appellent l'API, et un répertoire d'état `nfs2s3` existant pour une installation faite avec pip.
+- Seul changement visible : il faut se reconnecter une fois à l'interface.
+
+### Tests
+- Mise à jour réelle testée à chaque version dans Rocky Linux 9 démarré avec systemd : nfs2s3 0.6.0 installé et en service, source lisible par un groupe, copie en cours, puis installation d'any2s3 ; vérification de l'utilisateur, des réglages, du compte, du secret, du service, de la reprise de la copie et des objets S3 octet par octet, puis réinstallation et désinstallation.
+- État réel écrit par nfs2s3 0.6.0 (compte, secrets chiffrés) relu par any2s3 ; anciennes variables, ancienne commande et ancien en-tête d'API.
 
 ## [0.6.0] - 2026-12-21
 

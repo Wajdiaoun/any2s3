@@ -1,4 +1,4 @@
-"""Gros fichier au-delà de la limite d'un PutObject (5 Gio). Long : lancer avec NFS2S3_BIG_TEST=6 (taille en Gio)."""
+"""Gros fichier au-delà de la limite d'un PutObject (5 Gio). Long : lancer avec ANY2S3_BIG_TEST=6 (taille en Gio)."""
 
 from __future__ import annotations
 
@@ -8,21 +8,21 @@ import time
 
 import pytest
 
-from nfs2s3.core.engine import Job
+from any2s3.core.engine import Job
 
 from .test_copy import sha256_file
 
 GiB = 1 << 30
-SIZE_GIB = float(os.environ.get("NFS2S3_BIG_TEST", "0"))
+SIZE_GIB = float(os.environ.get("ANY2S3_BIG_TEST", "0"))
 
 pytestmark = [pytest.mark.slow,
-              pytest.mark.skipif(SIZE_GIB <= 0, reason="test long : définir NFS2S3_BIG_TEST=<taille en Gio>")]
+              pytest.mark.skipif(SIZE_GIB <= 0, reason="test long : définir ANY2S3_BIG_TEST=<taille en Gio>")]
 
 
 def test_file_larger_than_5gib(tmp_path, s3_disk):
     import boto3
 
-    from nfs2s3.profiles.model import Profile
+    from any2s3.profiles.model import Profile
 
     s3 = boto3.client("s3", endpoint_url=s3_disk, region_name="us-east-1")
     bucket = "gros-fichiers"
@@ -55,7 +55,7 @@ def test_huge_parts_streamed_like_a_5tib_file(tmp_path, s3_disk):
     le budget mémoire, donc lues et envoyées en flux."""
     import boto3
 
-    from nfs2s3.profiles.model import Profile
+    from any2s3.profiles.model import Profile
 
     s3 = boto3.client("s3", endpoint_url=s3_disk, region_name="us-east-1")
     bucket = "parts-geantes"

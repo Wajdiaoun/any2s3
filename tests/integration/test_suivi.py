@@ -10,11 +10,11 @@ import time
 
 import boto3
 
-from nfs2s3.core import journal as J
-from nfs2s3.core.fsmeta import birth_time_ns
-from nfs2s3.core.probe import Probe
-from nfs2s3.profiles.model import Profile
-from nfs2s3.secrets import SecretStore
+from any2s3.core import journal as J
+from any2s3.core.fsmeta import birth_time_ns
+from any2s3.core.probe import Probe
+from any2s3.profiles.model import Profile
+from any2s3.secrets import SecretStore
 
 from ..conftest import free_port, write_file
 from .test_web import H, login, profile_body, server, wait_done  # noqa: F401  (fixture server)
@@ -158,7 +158,7 @@ def test_target_change_from_the_interface(server, s3_endpoint, bucket):  # noqa:
 
 
 def test_original_dates_are_kept(tmp_path, s3_endpoint, bucket, make_profile):
-    from nfs2s3.core.engine import Job
+    from any2s3.core.engine import Job
 
     src = tmp_path / "src"
     f = write_file(src / "rapport.pdf", 3000, 1)
@@ -196,7 +196,7 @@ def test_journal_upgrade_from_previous_version(tmp_path):
 
 
 def test_probe_never_hangs_on_a_stuck_source(tmp_path, monkeypatch):
-    import nfs2s3.core.probe as P
+    import any2s3.core.probe as P
 
     monkeypatch.setattr(P, "SOURCE_TIMEOUT", 0.5)
     real = os.scandir

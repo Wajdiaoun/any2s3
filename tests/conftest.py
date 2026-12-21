@@ -14,7 +14,7 @@ import boto3
 import pytest
 from botocore.config import Config
 
-from nfs2s3.profiles.model import Profile
+from any2s3.profiles.model import Profile
 
 import logging
 logging.getLogger("werkzeug").setLevel(logging.ERROR)

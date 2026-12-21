@@ -17,7 +17,7 @@ git diff --quiet && git diff --cached --quiet || { echo "des modifications ne so
 grep -q "^## \[$NEW\]" CHANGELOG.md || { echo "CHANGELOG.md : ajouter d'abord la section « ## [$NEW] - $(date +%F) »" >&2; exit 1; }
 
 sed -i "s/^version = \".*\"/version = \"$NEW\"/" pyproject.toml
-sed -i "s/^__version__ = \".*\"/__version__ = \"$NEW\"/" src/nfs2s3/__init__.py
+sed -i "s/^__version__ = \".*\"/__version__ = \"$NEW\"/" src/any2s3/__init__.py
 sed -i "0,/\"version\": \".*\"/s//\"version\": \"$NEW\"/" web/package.json
 
 (cd web && npm ci --no-audit --no-fund >/dev/null && npm run build >/dev/null)

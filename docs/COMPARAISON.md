@@ -1,10 +1,10 @@
-# nfs2s3 face aux autres outils
+# any2s3 face aux autres outils
 
 🇬🇧 [English](COMPARISON.md) | 🇫🇷 Français
 
-*État des lieux : décembre 2026, comparé à nfs2s3 0.6. Les fonctions des autres outils évoluent : vérifiez leur documentation avant de décider.*
+*État des lieux : décembre 2026, comparé à any2s3 0.6. Les fonctions des autres outils évoluent : vérifiez leur documentation avant de décider.*
 
-nfs2s3 vise un besoin précis : **vider un partage de fichiers (NFS, SMB monté, disque local) vers un stockage S3 sur site** (Scality RING / ARTESCA, MinIO, Ceph…), avec une interface web, sans licence, et une installation hors ligne sur RHEL 9. Ce document le situe face aux outils existants, avec ses forces et ses limites.
+any2s3 vise un besoin précis : **vider un partage de fichiers (NFS, SMB monté, disque local) vers un stockage S3 sur site** (Scality RING / ARTESCA, MinIO, Ceph…), avec une interface web, sans licence, et une installation hors ligne sur RHEL 9. Ce document le situe face aux outils existants, avec ses forces et ses limites.
 
 ## Les familles d'outils
 
@@ -31,7 +31,7 @@ nfs2s3 vise un besoin précis : **vider un partage de fichiers (NFS, SMB monté,
 
 ## Tableau comparatif
 
-| | **nfs2s3 0.6** | rclone + interface web | mc / s5cmd | AWS DataSync | Datadobi / Komprise |
+| | **any2s3 0.6** | rclone + interface web | mc / s5cmd | AWS DataSync | Datadobi / Komprise |
 |---|---|---|---|---|---|
 | NFS → S3 sur site | ✅ | ✅ | ✅ | ❌ sans AWS | ✅ |
 | Interface web complète (suivi, historique) | ✅ | Partielle | ❌ | ✅ (console AWS) | ✅ |
@@ -49,12 +49,12 @@ nfs2s3 vise un besoin précis : **vider un partage de fichiers (NFS, SMB monté,
 
 ## Quand choisir quoi
 
-- **nfs2s3** : une équipe d'infrastructure qui migre un NAS vers un S3 sur site, sans budget de licence, qui veut une interface pour suivre et reprendre la copie sans surveiller un terminal, et une installation sans accès internet.
+- **any2s3** : une équipe d'infrastructure qui migre un NAS vers un S3 sur site, sans budget de licence, qui veut une interface pour suivre et reprendre la copie sans surveiller un terminal, et une installation sans accès internet.
 - **rclone / s5cmd / mc** : un administrateur à l'aise en ligne de commande, une copie ponctuelle, ou un besoin de débit maximal sur des millions de petits fichiers.
 - **AWS DataSync** : la destination est AWS.
 - **Datadobi / Komprise** : migration de plusieurs centaines de To ou de milliards de fichiers, SMB avec ACL à préserver, exigence de traçabilité contractuelle et besoin de support éditeur.
 
-## Limites connues de nfs2s3 et pistes
+## Limites connues de any2s3 et pistes
 
 | Limite | Piste |
 |---|---|

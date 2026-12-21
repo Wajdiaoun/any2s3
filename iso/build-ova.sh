@@ -1,10 +1,10 @@
 #!/bin/bash
-# Construit l'OVA nfs2s3 à partir du disque d'une VM installée avec l'ISO
-# (installeur démarré avec le paramètre « nfs2s3.ova », jamais redémarrée ensuite).
+# Construit l'OVA any2s3 à partir du disque d'une VM installée avec l'ISO
+# (installeur démarré avec le paramètre « any2s3.ova », jamais redémarrée ensuite).
 #
 #   iso/build-ova.sh <disque.qcow2> <version> [dossier de sortie]
 #
-# Produit <sortie>/nfs2s3-<version>-x86_64.ova : descripteur OVF, manifeste SHA-256
+# Produit <sortie>/any2s3-<version>-x86_64.ova : descripteur OVF, manifeste SHA-256
 # et disque VMDK « streamOptimized » (format attendu par vCenter, ESXi et ovftool).
 set -euo pipefail
 
@@ -12,7 +12,7 @@ DISK=${1:?disque qcow2 attendu}
 VERSION=${2:?version attendue}
 OUT=${3:-dist}
 HERE=$(cd "$(dirname "$0")" && pwd)
-NAME="nfs2s3-$VERSION-x86_64"
+NAME="any2s3-$VERSION-x86_64"
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 
@@ -30,7 +30,7 @@ FILE_SIZE=$(stat -c %s "$WORK/$VMDK")
 echo "==> descripteur OVF"
 sed -e "s/@VERSION@/$VERSION/g" -e "s/@DISK_FILE@/$VMDK/g" -e "s/@DISK_FILE_SIZE@/$FILE_SIZE/g" \
     -e "s/@DISK_CAPACITY@/$CAPACITY/g" -e "s/@DISK_POPULATED@/$POPULATED/g" \
-    "$HERE/nfs2s3.ovf.in" > "$WORK/$NAME.ovf"
+    "$HERE/any2s3.ovf.in" > "$WORK/$NAME.ovf"
 if grep -q '@[A-Z_]*@' "$WORK/$NAME.ovf"; then
     echo "variable non remplacée dans l'OVF" >&2; exit 1
 fi

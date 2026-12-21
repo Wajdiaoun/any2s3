@@ -72,7 +72,7 @@ export default function JobPage() {
         <div className="banner warn" role="status">
           <Icon name="warn" color="var(--warn)" />
           <span style={{ flex: "1 1 300px" }}>
-            Copie interrompue par un arrêt, un redémarrage ou un plantage du serveur nfs2s3 (lancement du {dateTime(st.interrupted_by_restart)}).
+            Copie interrompue par un arrêt, un redémarrage ou un plantage du serveur any2s3 (lancement du {dateTime(st.interrupted_by_restart)}).
             Reprise manuelle (réglage du profil) : « {quick ? "Reprendre" : "Lancer / reprendre"} » la fait repartir de là où elle s'était arrêtée,
             sans renvoyer ce qui est déjà copié{quick && st.resume?.left ? ` ; ${int(st.resume.left)} fichier(s) restant(s), sans re-parcourir la source` : ""}.
           </span>

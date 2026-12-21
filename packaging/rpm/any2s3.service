@@ -1,0 +1,36 @@
+[Unit]
+Description=any2s3 - migration de fichiers vers S3 (interface web)
+Documentation=https://github.com/Wajdiaoun/any2s3
+After=network-online.target remote-fs.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=any2s3
+Group=any2s3
+Environment=ANY2S3_STATE_DIR=/var/lib/any2s3
+# Variables optionnelles (AWS_ACCESS_KEY_ID... si un profil utilise « credentials: env ») :
+EnvironmentFile=-/etc/any2s3/env
+ExecStart=/usr/bin/any2s3 serve
+Restart=on-failure
+RestartSec=5
+# laisse aux parts en cours le temps de se terminer ; les tâches repartent au démarrage suivant
+TimeoutStopSec=120
+KillSignal=SIGTERM
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/any2s3
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
+# ancien nom : « systemctl status nfs2s3 » continue de fonctionner (service activé)
+Alias=nfs2s3.service

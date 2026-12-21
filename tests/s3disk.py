@@ -2,7 +2,7 @@
 
 moto garde chaque objet en mémoire (un objet de 6 Gio ne tient pas dans une petite
 machine de test). Ce serveur écrit tout en flux sur disque et implémente le
-strict nécessaire à nfs2s3 : PutObject, multipart complet (avec ListParts),
+strict nécessaire à any2s3 : PutObject, multipart complet (avec ListParts),
 HeadObject, GetObject, DeleteObject, ListObjectsV2, ListMultipartUploads.
 Il vérifie Content-MD5 comme S3 et calcule les ETag comme S3. Aucune
 authentification : réservé aux tests.

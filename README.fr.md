@@ -1,12 +1,14 @@
-# nfs2s3
+# <img src="docs/images/logo.svg" alt="" width="44" align="absmiddle"> any2s3
 
-[![Tests](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/tests.yml/badge.svg)](https://github.com/Wajdiaoun/nfs2s3/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![Tests](https://github.com/Wajdiaoun/any2s3/actions/workflows/tests.yml/badge.svg)](https://github.com/Wajdiaoun/any2s3/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 🇬🇧 [English](README.md) | 🇫🇷 Français
 
+> **any2s3 s'appelait nfs2s3** jusqu'à la version 0.6. Le nouveau nom annonce la suite : d'autres types de sources que NFS (SMB/CIFS, S3 vers S3). Une installation nfs2s3 se met à jour en installant simplement le RPM any2s3 (voir [Mise à jour depuis nfs2s3](#mise-à-jour-depuis-nfs2s3)) ; la commande `nfs2s3`, le service `nfs2s3`, les variables `NFS2S3_*` et les anciens chemins continuent de fonctionner.
+
 Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (Scality RING / ARTESCA, MinIO, AWS…) **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.6 : le moteur, la commande `nfs2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -18,7 +20,7 @@ Migre des données fichier (NFS, SMB monté, disque local) vers un stockage S3 (
 - **Dates d'origine conservées** : S3 date chaque objet du jour de son envoi (`Last-Modified`, non modifiable). La date de modification d'origine est donc gardée dans les métadonnées de l'objet, `x-amz-meta-mtime`, en secondes depuis 1970 au format de rclone (qui la restaure). Avec `copy.preserve_metadata` (activé par défaut) : aussi `btime` (date de création, si le système de fichiers la fournit : xfs, ext4 oui ; NFS selon le serveur), `atime`, `ctime`, `uid`, `gid` et `mode`.
 - **Mémoire bornée** (`memory_budget`) quelle que soit la taille des fichiers : les parts plus grosses que le budget sont lues et envoyées en flux.
 - **Coupures de la source ou du S3** : si la source (serveur NFS arrêté, partage démonté, réseau coupé, montage figé) ou le S3 (maintenance, panne) ne répond plus, aucun fichier n'est compté en échec : les fichiers en cours sont remis dans la file, et selon le profil la tâche attend le retour puis reprend seule, ou s'arrête pour une reprise manuelle. Une erreur sur un seul fichier (fichier abîmé, supprimé) reste un échec ordinaire : la racine de la source, ou le S3, est vérifiée pour faire la différence.
-- **Redémarrage ou plantage du serveur nfs2s3** : la tâche reprend au démarrage (ou attend un clic, selon le profil) à la part près, sans renvoyer ce qui est déjà copié, et par défaut sans re-parcourir toute la source (reprise rapide).
+- **Redémarrage ou plantage du serveur any2s3** : la tâche reprend au démarrage (ou attend un clic, selon le profil) à la part près, sans renvoyer ce qui est déjà copié, et par défaut sans re-parcourir toute la source (reprise rapide).
 
 ### Taille des fichiers
 
@@ -26,54 +28,73 @@ L'outil n'impose aucune limite : la taille de part s'agrandit automatiquement po
 
 ## ISO clé en main (Rocky Linux 9)
 
-Les [releases](https://github.com/Wajdiaoun/nfs2s3/releases) 0.3.0 et 0.4.0 fournissent aussi `nfs2s3-<version>-rocky9-x86_64.iso` (~1,8 Go ; les versions suivantes seront produites une fois la solution validée, et une machine installée se met à jour avec le RPM) : une installation complète de Rocky Linux 9 avec nfs2s3, sans aucune question et sans accès internet.
+Les [releases](https://github.com/Wajdiaoun/any2s3/releases) 0.3.0 et 0.4.0 fournissent aussi une ISO (~1,8 Go, encore sous l'ancien nom : `nfs2s3-<version>-rocky9-x86_64.iso`, mot de passe root `nfs2s3`) ; les suivantes, `any2s3-<version>-rocky9-x86_64.iso`, seront produites une fois la solution validée, et une machine déjà installée se met à jour avec le RPM. C'est une installation complète de Rocky Linux 9 avec any2s3, sans aucune question et sans accès internet.
 
 1. Démarrer une VM (2 vCPU, 4 Go de RAM, disque de 20 Go minimum) ou un serveur sur l'ISO. **Le premier disque est entièrement effacé** ; les disques suivants ne sont pas touchés.
 2. L'installation dure environ 3 minutes, puis la machine redémarre.
 3. La console affiche l'adresse de l'interface : `https://<adresse>/`.
-4. Connexion console : `root` / `nfs2s3`. Un nouveau mot de passe est demandé immédiatement.
-5. Le compte `admin` de l'interface et son mot de passe aléatoire sont dans `/root/nfs2s3-admin.txt`.
+4. Connexion console : `root` / `any2s3` (`nfs2s3` pour les ISO 0.3.0 et 0.4.0). Un nouveau mot de passe est demandé immédiatement.
+5. Le compte `admin` de l'interface et son mot de passe aléatoire sont dans `/root/any2s3-admin.txt` (`/root/nfs2s3-admin.txt` pour les ISO 0.3.0 et 0.4.0).
 
-Le réseau est en DHCP (à fixer ensuite avec `nmtui`), le clavier en français, le fuseau Europe/Paris. Le certificat HTTPS est autosigné et propre à chaque machine : le remplacer par celui de la CA interne dans `/etc/pki/tls/certs/nfs2s3.crt` et `/etc/pki/tls/private/nfs2s3.key`. Pour se connecter en SSH, créer un utilisateur (la connexion root par mot de passe reste désactivée, comme sur RHEL). Les firmwares matériels ne sont pas inclus pour garder l'ISO sous 2 Go : sur un serveur physique dont la carte réseau en a besoin, `dnf install linux-firmware`.
+Le réseau est en DHCP (à fixer ensuite avec `nmtui`), le clavier en français, le fuseau Europe/Paris. Le certificat HTTPS est autosigné et propre à chaque machine : le remplacer par celui de la CA interne dans `/etc/pki/tls/certs/any2s3.crt` et `/etc/pki/tls/private/any2s3.key`. Pour se connecter en SSH, créer un utilisateur (la connexion root par mot de passe reste désactivée, comme sur RHEL). Les firmwares matériels ne sont pas inclus pour garder l'ISO sous 2 Go : sur un serveur physique dont la carte réseau en a besoin, `dnf install linux-firmware`.
 
-Construire l'ISO soi-même (sur Rocky/RHEL 9, en root) : `iso/build-iso.sh dist/nfs2s3-<version>-1.el9.x86_64.rpm`.
+Construire l'ISO soi-même (sur Rocky/RHEL 9, en root) : `iso/build-iso.sh dist/any2s3-<version>-1.el9.x86_64.rpm`.
 
 ## OVA pour VMware
 
-La release 0.4.0 fournit aussi `nfs2s3-<version>-x86_64.ova` : la même installation, déjà faite, à importer dans vCenter (« Déployer un modèle OVF »). Matériel : 2 vCPU, 4 Go de RAM, disque de 20 Go en allocation dynamique, contrôleur VMware Paravirtual, carte VMXNET3, open-vm-tools inclus.
+La release 0.4.0 fournit aussi une OVA (`nfs2s3-0.4.0-x86_64.ova`, sous l'ancien nom ; identifiants de l'ISO 0.4.0) : la même installation, déjà faite, à importer dans vCenter (« Déployer un modèle OVF »). Matériel : 2 vCPU, 4 Go de RAM, disque de 20 Go en allocation dynamique, contrôleur VMware Paravirtual, carte VMXNET3, open-vm-tools inclus.
 
 À l'import, l'étape « Personnaliser le modèle » propose :
 
 | Champ | Exemple | Vide |
 |---|---|---|
-| Nom de la machine | `nfs2s3-mrs` | `nfs2s3` |
+| Nom de la machine | `any2s3-mrs` | `any2s3` |
 | Adresse IP / masque | `10.13.60.50/24` | DHCP |
 | Passerelle | `10.13.60.1` | |
 | Serveurs DNS | `10.13.1.10,10.13.1.11` | ceux du DHCP |
 | Domaine DNS | `mondomaine.fr` | |
 | Serveurs NTP | `ntp1.mondomaine.fr` | serveurs publics Rocky |
 
-Ces valeurs sont appliquées au premier démarrage (une valeur invalide est ignorée et notée dans le journal : `journalctl -u nfs2s3-firstboot`). Ensuite, mêmes identifiants que l'ISO : `root` / `nfs2s3` à changer à la première connexion, compte `admin` de l'interface dans `/root/nfs2s3-admin.txt`. Chaque VM déployée a son propre certificat, son propre mot de passe admin, ses propres clés SSH et son propre machine-id.
+Ces valeurs sont appliquées au premier démarrage (une valeur invalide est ignorée et notée dans le journal : `journalctl -u any2s3-firstboot`). Ensuite, mêmes identifiants que l'ISO : `root` / `any2s3` à changer à la première connexion, compte `admin` de l'interface dans `/root/any2s3-admin.txt`. Chaque VM déployée a son propre certificat, son propre mot de passe admin, ses propres clés SSH et son propre machine-id.
 
-Sur un ESXi seul (sans vCenter), les champs ne sont pas toujours transmis : la VM démarre alors en DHCP, et l'adresse se règle avec `nmtui`. Pour agrandir le disque : l'agrandir dans vSphere, puis lancer `nfs2s3-agrandir-disque` (étend la partition, le LVM et `/`, sans arrêt).
+Sur un ESXi seul (sans vCenter), les champs ne sont pas toujours transmis : la VM démarre alors en DHCP, et l'adresse se règle avec `nmtui`. Pour agrandir le disque : l'agrandir dans vSphere, puis lancer `any2s3-agrandir-disque` (étend la partition, le LVM et `/`, sans arrêt).
 
-Sous KVM / Proxmox, convertir le disque (`tar xf nfs2s3-*.ova && qemu-img convert -O qcow2 nfs2s3-*-disk1.vmdk nfs2s3.qcow2`) ; les mêmes paramètres peuvent être fournis par `-fw_cfg name=opt/nfs2s3/ovfenv,file=env.xml` (environnement OVF).
+Sous KVM / Proxmox, convertir le disque (`tar xf any2s3-*.ova && qemu-img convert -O qcow2 any2s3-*-disk1.vmdk any2s3.qcow2`) ; les mêmes paramètres peuvent être fournis par `-fw_cfg name=opt/any2s3/ovfenv,file=env.xml` (environnement OVF).
 
 ## Installation (RHEL 9)
 
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./nfs2s3-0.6.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
-sudo nfs2s3 user add admin --role admin               # compte de l'interface web
-sudo systemctl enable --now nfs2s3                    # interface sur http://127.0.0.1:8080
+sudo dnf install ./any2s3-0.7.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo any2s3 user add admin --role admin               # compte de l'interface web
+sudo systemctl enable --now any2s3                    # interface sur http://127.0.0.1:8080
 ```
 
-Le paquet crée l'utilisateur système `nfs2s3`, le service `nfs2s3.service` (durci), la configuration `/etc/nfs2s3/server.yaml` et l'état dans `/var/lib/nfs2s3`. La commande `nfs2s3`, lancée en root, s'exécute sous l'utilisateur `nfs2s3` pour que le service puisse relire ce qu'elle crée. Une mise à jour (`dnf upgrade ./nfs2s3-*.rpm`) garde la configuration et l'état ; une désinstallation garde l'état. L'utilisateur `nfs2s3` doit pouvoir lire les répertoires sources (groupe ou ACL).
+Le paquet crée l'utilisateur système `any2s3`, le service `any2s3.service` (durci), la configuration `/etc/any2s3/server.yaml` et l'état dans `/var/lib/any2s3`. La commande `any2s3`, lancée en root, s'exécute sous l'utilisateur `any2s3` pour que le service puisse relire ce qu'elle crée. Une mise à jour (`dnf upgrade ./any2s3-*.rpm`) garde la configuration et l'état ; une désinstallation garde l'état. L'utilisateur `any2s3` doit pouvoir lire les répertoires sources (groupe ou ACL).
 
-Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) (construit et testé dans Rocky Linux 9 par GitHub Actions), ou se construit à la main : `packaging/rpm/build-rpm.sh` (python3, pip et rpmbuild suffisent, sur n'importe quel Linux).
+Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) (construit et testé dans Rocky Linux 9 par GitHub Actions), ou se construit à la main : `packaging/rpm/build-rpm.sh` (python3, pip et rpmbuild suffisent, sur n'importe quel Linux).
 
-Sans RPM : `pip install "nfs2s3[web] @ git+https://github.com/Wajdiaoun/nfs2s3"` dans un environnement Python 3.11 ou 3.12.
+### Mise à jour depuis nfs2s3
+
+Sur un serveur où nfs2s3 (0.6 ou avant, RPM, ISO ou OVA) est installé, il suffit d'installer le RPM any2s3 :
+
+```bash
+sudo dnf install ./any2s3-0.7.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
+```
+
+Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :
+
+- **utilisateur** : `nfs2s3` est renommé `any2s3` avec le même UID/GID et les mêmes groupes, donc les droits déjà donnés sur les sources (groupes, ACL, exports NFS) restent valables ;
+- **état** (`/var/lib/nfs2s3` → `/var/lib/any2s3`) : comptes, profils, secrets chiffrés, journaux de copie et historique ;
+- **réglages** (`/etc/nfs2s3` → `/etc/any2s3`) : `server.yaml` modifié et fichier `env`. Un lien est laissé à chaque ancien emplacement ;
+- **service** : s'il était activé ou démarré, `any2s3.service` l'est à son tour (`systemctl status nfs2s3` répond toujours). Une copie en cours est arrêtée proprement le temps de la mise à jour, puis reprend à la part près ;
+- **commande** : `nfs2s3` reste disponible (même programme), et les variables `NFS2S3_STATE_DIR`, `NFS2S3_PASSWORD`… sont toujours lues ;
+- **scripts qui appellent l'API** avec l'en-tête `X-Requested-With: nfs2s3` : toujours acceptés.
+
+Seule différence visible : l'interface demande de se reconnecter une fois (cookie de session renommé).
+
+Sans RPM : `pip install "any2s3[web] @ git+https://github.com/Wajdiaoun/any2s3"` dans un environnement Python 3.11 ou 3.12.
 
 ## Coupures et reprise
 
@@ -98,13 +119,13 @@ Comment c'est détecté :
 
 Pendant une coupure, l'interface affiche depuis quand, la raison, la prochaine vérification et l'heure d'abandon ; le graphique hachure la période, et le bilan de chaque lancement liste ses coupures. Un montage `hard` (recommandé pour la source) attend le serveur NFS : la lecture reprend exactement où elle en était.
 
-Reprise rapide : après une interruption (arrêt, coupure, redémarrage), la tâche reprend la liste du dernier scan complet au lieu de re-parcourir des millions de fichiers. Un fichier modifié entre-temps est détecté au moment de sa copie et recopié ; les fichiers apparus depuis sont pris en compte au lancement complet suivant, ou tout de suite avec « Reprendre avec un scan complet » (`nfs2s3 run --full-scan`).
+Reprise rapide : après une interruption (arrêt, coupure, redémarrage), la tâche reprend la liste du dernier scan complet au lieu de re-parcourir des millions de fichiers. Un fichier modifié entre-temps est détecté au moment de sa copie et recopié ; les fichiers apparus depuis sont pris en compte au lancement complet suivant, ou tout de suite avec « Reprendre avec un scan complet » (`any2s3 run --full-scan`).
 
-Le réglage serveur `resume_on_start: false` (`/etc/nfs2s3/server.yaml`) désactive toute reprise automatique au démarrage, quels que soient les profils.
+Le réglage serveur `resume_on_start: false` (`/etc/any2s3/server.yaml`) désactive toute reprise automatique au démarrage, quels que soient les profils.
 
 ## Interface web
 
-`nfs2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien).
+`any2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien).
 
 - **Tableau de bord** : tâches en cours avec ce qu'elles font à l'instant (connexion, scan avec le nombre de fichiers trouvés, copie), débit réel et courbe des 2 dernières minutes, volume restant, échecs.
 - **Tâche**, en quatre onglets :
@@ -123,8 +144,8 @@ Si la source ou la destination d'une tâche change après une copie, l'interface
 Accès en HTTPS avec nginx et le certificat de la CA interne :
 
 ```bash
-sudo cp /usr/share/doc/nfs2s3/nginx-nfs2s3.conf /etc/nginx/conf.d/nfs2s3.conf   # adapter nom et certificats
-sudo sed -i 's/^secure_cookies: false/secure_cookies: true/' /etc/nfs2s3/server.yaml && sudo systemctl restart nfs2s3
+sudo cp /usr/share/doc/any2s3/nginx-any2s3.conf /etc/nginx/conf.d/any2s3.conf   # adapter nom et certificats
+sudo sed -i 's/^secure_cookies: false/secure_cookies: true/' /etc/any2s3/server.yaml && sudo systemctl restart any2s3
 sudo setsebool -P httpd_can_network_connect 1 && sudo systemctl reload nginx
 sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
 ```
@@ -135,20 +156,20 @@ L'API est documentée sur `/api/docs`.
 
 ```bash
 # 1. un profil modèle, à adapter
-nfs2s3 profile init projets -o projets.yaml
+any2s3 profile init projets -o projets.yaml
 
 # 2. les clés S3, chiffrées localement (le profil ne contient que « ref:s3-prod »)
-nfs2s3 secret set s3-prod --s3 --access-key AKIA...
+any2s3 secret set s3-prod --s3 --access-key AKIA...
 
 # 3. vérifier source, connexion, proxy et capacités du stockage
-nfs2s3 test projets.yaml
+any2s3 test projets.yaml
 
 # 4. simulation, puis copie
-nfs2s3 run projets.yaml --dry-run
-nfs2s3 run projets.yaml
+any2s3 run projets.yaml --dry-run
+any2s3 run projets.yaml
 ```
 
-Pour une longue copie, lancer sans terminal : `systemd-run --unit nfs2s3-projets /usr/local/bin/nfs2s3 run /etc/nfs2s3/projets.yaml --no-progress` (journal : `journalctl -u nfs2s3-projets`). `Ctrl-C` ou `SIGTERM` arrêtent proprement après les parts en cours ; la relance reprend.
+Pour une longue copie, lancer sans terminal : `systemd-run --unit any2s3-projets /usr/local/bin/any2s3 run /etc/any2s3/projets.yaml --no-progress` (journal : `journalctl -u any2s3-projets`). `Ctrl-C` ou `SIGTERM` arrêtent proprement après les parts en cours ; la relance reprend.
 
 ## Profil
 
@@ -198,51 +219,51 @@ schedule:
     - { days: [sat],     from: "10:00", to: "14:00", rate: pause }
 ```
 
-Un profil ne contient aucun secret : il s'exporte (`nfs2s3 profile export`) et se réutilise tel quel sur un autre serveur. Les champs inconnus ou les valeurs invalides sont refusés avec un message précis.
+Un profil ne contient aucun secret : il s'exporte (`any2s3 profile export`) et se réutilise tel quel sur un autre serveur. Les champs inconnus ou les valeurs invalides sont refusés avec un message précis.
 
 ## Commandes
 
 | Commande | Rôle |
 |---|---|
-| `nfs2s3 run PROFIL` | lancer ou reprendre (`--dry-run`, `--retry-failed`, `--reset`, `--keep-journal`, `--full-scan`, `--no-progress`) |
-| `nfs2s3 status PROFIL` | état de la tâche (`--json`) |
-| `nfs2s3 failed PROFIL` | fichiers en échec et leur cause |
-| `nfs2s3 test PROFIL` | test pas à pas : source, DNS, port, TLS, proxy, identifiants, droits, ETag, avec conseils |
-| `nfs2s3 abort-uploads PROFIL` | annuler les uploads multipart ouverts |
-| `nfs2s3 profile init/validate/export` | profils |
-| `nfs2s3 secret set/list/delete` | secrets chiffrés (AES-256-GCM, clé maître en 0600) |
-| `nfs2s3 serve` | interface web (`--host`, `--port`, ou `server.yaml`) |
-| `nfs2s3 user add/passwd/list/delete` | comptes de l'interface web |
+| `any2s3 run PROFIL` | lancer ou reprendre (`--dry-run`, `--retry-failed`, `--reset`, `--keep-journal`, `--full-scan`, `--no-progress`) |
+| `any2s3 status PROFIL` | état de la tâche (`--json`) |
+| `any2s3 failed PROFIL` | fichiers en échec et leur cause |
+| `any2s3 test PROFIL` | test pas à pas : source, DNS, port, TLS, proxy, identifiants, droits, ETag, avec conseils |
+| `any2s3 abort-uploads PROFIL` | annuler les uploads multipart ouverts |
+| `any2s3 profile init/validate/export` | profils |
+| `any2s3 secret set/list/delete` | secrets chiffrés (AES-256-GCM, clé maître en 0600) |
+| `any2s3 serve` | interface web (`--host`, `--port`, ou `server.yaml`) |
+| `any2s3 user add/passwd/list/delete` | comptes de l'interface web |
 
 Codes retour : `0` terminé, `1` terminé avec des échecs, `3` interrompu (reprenable), `64` erreur d'usage, `75` tâche déjà en cours.
 
-État, journaux et rapports : `/var/lib/nfs2s3` (root) ou `~/.local/share/nfs2s3`, modifiable avec `--state-dir` ou `NFS2S3_STATE_DIR`. Chaque lancement écrit son journal d'activité (`jobs/<tâche>/logs/<lancement>.log`), un résumé JSON avec la courbe du débit et un CSV des fichiers en échec, exclus ou reportés. L'heure de copie de chaque fichier est gardée dans le journal SQLite de la tâche (onglet Fichiers, export CSV).
+État, journaux et rapports : `/var/lib/any2s3` (root) ou `~/.local/share/any2s3`, modifiable avec `--state-dir` ou `ANY2S3_STATE_DIR`. Chaque lancement écrit son journal d'activité (`jobs/<tâche>/logs/<lancement>.log`), un résumé JSON avec la courbe du débit et un CSV des fichiers en échec, exclus ou reportés. L'heure de copie de chaque fichier est gardée dans le journal SQLite de la tâche (onglet Fichiers, export CSV).
 
 ## Tests
 
 ```bash
 pip install -e ".[test]"
 pytest                          # ~100 tests : moteur, API, et parcours complet dans Chrome (Playwright)
-NFS2S3_BIG_TEST=6 pytest tests/integration/test_big.py   # fichier de 6 Gio (> limite PutObject)
+ANY2S3_BIG_TEST=6 pytest tests/integration/test_big.py   # fichier de 6 Gio (> limite PutObject)
 ```
 
-Interface : `cd web && npm ci && npm run build` (le résultat est livré dans `src/nfs2s3/web/static`, Node n'est pas nécessaire sur le serveur).
+Interface : `cd web && npm ci && npm run build` (le résultat est livré dans `src/any2s3/web/static`, Node n'est pas nécessaire sur le serveur).
 
 Les tests couvrent notamment : `kill -9` en plein multipart puis reprise sans renvoi, `SIGINT`, double lancement, upload purgé côté S3, coupures réseau aléatoires, proxy HTTP authentifié et `no_proxy`, limite de débit, pause planifiée, fichier modifié pendant l'envoi, liens, FIFO, noms non UTF-8, objets existants, coupe-circuit, et Python 3.9 à 3.13.
 
 ## Comparaison avec les autres outils
 
-rclone, MinIO `mc`, s5cmd, AWS DataSync, Datadobi DobiMigrate, Komprise : ce que chacun fait mieux, où se place nfs2s3, ses limites et les pistes d'évolution, dans [docs/COMPARAISON.md](docs/COMPARAISON.md).
+rclone, MinIO `mc`, s5cmd, AWS DataSync, Datadobi DobiMigrate, Komprise : ce que chacun fait mieux, où se place any2s3, ses limites et les pistes d'évolution, dans [docs/COMPARAISON.md](docs/COMPARAISON.md).
 
 ## Versions
 
-Chaque évolution donne une nouvelle version, publiée sur la page [Releases](https://github.com/Wajdiaoun/nfs2s3/releases) avec son RPM : on choisit sa version et on télécharge le paquet correspondant. Le détail des changements est dans le [CHANGELOG](CHANGELOG.md).
+Chaque évolution donne une nouvelle version, publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son RPM : on choisit sa version et on télécharge le paquet correspondant. Le détail des changements est dans le [CHANGELOG](CHANGELOG.md).
 
 Publier une version (mainteneur) : ajouter la section du CHANGELOG, puis `scripts/release.sh 0.2.1` et `git push origin main`. Dès qu'un nouveau numéro arrive sur `main`, GitHub Actions construit le RPM, l'installe dans Rocky Linux 9 pour le tester, puis crée le tag et la release avec le RPM.
 
 ## Ancien script
 
-Le script Bash d'origine (basé sur rclone) reste disponible dans [`legacy/nfs2s3.sh`](legacy/nfs2s3.sh).
+Le script Bash d'origine (basé sur rclone) reste disponible dans [`legacy/any2s3.sh`](legacy/any2s3.sh).
 
 ## Licence
 

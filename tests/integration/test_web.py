@@ -9,13 +9,13 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from nfs2s3.web.app import create_app
-from nfs2s3.web.store import ServerConfig, ServerDB
+from any2s3.web.app import create_app
+from any2s3.web.store import ServerConfig, ServerDB
 
 from ..conftest import free_port, write_file
 
 MiB = 1 << 20
-H = {"X-Requested-With": "nfs2s3"}
+H = {"X-Requested-With": "any2s3"}
 PWD = "motdepasse-solide"
 
 
@@ -144,7 +144,7 @@ def test_profiles_crud_import_export(server, s3_endpoint, bucket):
     assert time.time() - t0 < 10
     steps = {s["id"]: s for s in res["steps"]}
     assert not res["ok"] and steps["tcp"]["status"] == "fail"
-    assert "fermé" in steps["tcp"]["detail"] and "nfs2s3 lui-même" in steps["tcp"]["hint"]
+    assert "fermé" in steps["tcp"]["detail"] and "any2s3 lui-même" in steps["tcp"]["hint"]
     assert steps["bucket"]["status"] == "skip"
     c.delete("/api/profiles/ferme", headers=H)
 

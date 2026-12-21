@@ -1,0 +1,207 @@
+#!/bin/bash
+# Test réel du passage nfs2s3 (0.6) → any2s3, dans un Rocky Linux 9 démarré avec systemd.
+#
+#   packaging/rpm/test-upgrade.sh <nfs2s3-0.6.x.rpm> <any2s3-x.y.z.rpm>
+#
+# Scénario : nfs2s3 installé et utilisé comme en production (service activé, administrateur,
+# secret chiffré, réglages modifiés, fichier env, source lisible par un groupe), une copie
+# bridée en cours ; installation du RPM any2s3 par-dessus, puis vérification que tout est
+# repris : utilisateur (même UID, mêmes groupes), réglages, compte, secret, service, copie
+# qui reprend là où elle en était et se termine avec des objets identiques à la source.
+set -euo pipefail
+
+OLD_RPM="$1"
+NEW_RPM="$2"
+API=http://127.0.0.1:8080
+PASS=motdepasse-solide-0123
+NAME=reprise
+NFILES=30
+
+step() { printf '\n==> %s\n' "$*"; }
+fail() { echo "ÉCHEC : $*" >&2; exit 1; }
+json() { python3.11 -c "import json,sys; d=json.load(sys.stdin); print($1)"; }
+
+login() {   # $1 : valeur de l'en-tête X-Requested-With
+    rm -f /tmp/cj
+    curl -sf -c /tmp/cj -H "X-Requested-With: $1" -H 'Content-Type: application/json' \
+         -d "{\"username\":\"admin\",\"password\":\"$PASS\"}" $API/api/auth/login >/dev/null
+}
+api() {     # api <méthode> <chemin> [corps JSON] [en-tête]
+    curl -sf -b /tmp/cj -X "$1" -H "X-Requested-With: ${4:-any2s3}" -H 'Content-Type: application/json' \
+         ${3:+-d "$3"} "$API$2"
+}
+wait_api() {
+    for _ in $(seq 1 60); do curl -sf $API/api/health >/dev/null 2>&1 && return 0; sleep 1; done
+    journalctl -u any2s3 -u nfs2s3 --no-pager | tail -40
+    fail "l'interface ne répond pas"
+}
+done_count() { api GET /api/jobs/$NAME "" "$1" | json 'd["counts"].get("done",{}).get("files",0)'; }
+
+step "S3 de test (serveur sur disque, sans dépendance)"
+mkdir -p /srv/s3
+cat > /tmp/s3.py <<'PY'
+import sys, time
+sys.path.insert(0, "/w/tests")
+from s3disk import S3DiskServer
+S3DiskServer("/srv/s3", port=9000).start()
+while True:
+    time.sleep(3600)
+PY
+nohup python3.11 /tmp/s3.py >/tmp/s3.log 2>&1 &
+for _ in $(seq 1 20); do curl -s -o /dev/null http://127.0.0.1:9000/ && break; sleep 0.5; done
+curl -sf -X PUT http://127.0.0.1:9000/migration >/dev/null
+
+step "source lisible seulement par un groupe (comme un partage NFS de production)"
+groupadd -r donnees
+mkdir -p /srv/projets/sous-dossier
+for i in $(seq -w 1 $NFILES); do
+    head -c $((2 * 1024 * 1024 + 10#$i)) /dev/urandom > /srv/projets/sous-dossier/fichier-$i.bin
+done
+echo "petit" > "/srv/projets/accentué é.txt"
+chown -R root:donnees /srv/projets
+chmod -R u=rwX,g=rX,o= /srv/projets
+NFILES=$((NFILES + 1))
+
+step "installation de nfs2s3 0.6 : $(basename "$OLD_RPM")"
+dnf install -y -q "$OLD_RPM"
+usermod -aG donnees nfs2s3
+OLD_UID=$(id -u nfs2s3); OLD_GID=$(id -g nfs2s3)
+NFS2S3_PASSWORD=$PASS nfs2s3 user add admin --role admin
+sed -i 's/^session_hours: .*/session_hours: 13   # réglage modifié par l administrateur/' /etc/nfs2s3/server.yaml
+echo "AWS_REGION=us-east-1   # fichier env de l'administrateur" > /etc/nfs2s3/env
+chmod 640 /etc/nfs2s3/env
+systemctl enable --now nfs2s3
+wait_api
+
+login nfs2s3
+api PUT /api/secrets/s3-test '{"kind":"s3","access_key":"AKTEST","secret_key":"secret-test-123"}' nfs2s3 >/dev/null
+PROFILE=$(cat <<EOF
+version: 1
+name: $NAME
+source:
+  path: /srv/projets
+  min_age: 0s
+destination:
+  endpoint: http://127.0.0.1:9000
+  bucket: migration
+  prefix: projets/
+  credentials: ref:s3-test
+copy:
+  workers: 2
+  part_size: 5MiB
+  verify: sha256
+  rate: 2MB/s
+EOF
+)
+api POST /api/profiles/import "$(python3.11 -c 'import json,sys; print(json.dumps({"yaml": sys.argv[1]}))' "$PROFILE")" nfs2s3 >/dev/null
+api POST /api/jobs/$NAME/start '{}' nfs2s3 >/dev/null
+
+step "copie bridée à 2 Mo/s en cours : attente de quelques fichiers copiés"
+for _ in $(seq 1 90); do
+    D=$(done_count nfs2s3); [ "$D" -ge 5 ] && break; sleep 1
+done
+BEFORE=$(done_count nfs2s3)
+echo "fichiers copiés avant la mise à jour : $BEFORE / $NFILES"
+[ "$BEFORE" -ge 1 ] && [ "$BEFORE" -lt "$NFILES" ] || fail "la copie devait être en cours ($BEFORE / $NFILES)"
+
+step "mise à jour vers any2s3 : $(basename "$NEW_RPM")"
+dnf install -y "$NEW_RPM" 2>&1 | tee /tmp/dnf.log
+grep -q "Obsoleting\|Remplacement\|Removing\|Suppression" /tmp/dnf.log || echo "(dnf n'affiche pas le remplacement)"
+
+step "paquets"
+rpm -q any2s3
+rpm -q nfs2s3 >/dev/null 2>&1 && fail "le paquet nfs2s3 est encore installé"
+rpm -q --whatprovides nfs2s3 | grep '^any2s3-' >/dev/null || fail "any2s3 ne fournit pas nfs2s3"
+[ ! -e /opt/nfs2s3 ] || fail "/opt/nfs2s3 aurait dû partir avec l'ancien paquet"
+
+step "commandes : any2s3 et l'ancien nom nfs2s3"
+any2s3 --version
+nfs2s3 --version | grep '^any2s3 ' >/dev/null || fail "la commande nfs2s3 ne mène pas à any2s3"
+nfs2s3 user list | grep '^admin' >/dev/null || fail "nfs2s3 user list"
+
+step "utilisateur renommé, même UID/GID, groupes gardés"
+id any2s3
+getent passwd nfs2s3 >/dev/null && fail "l'utilisateur nfs2s3 existe encore"
+[ "$(id -u any2s3)" = "$OLD_UID" ] && [ "$(id -g any2s3)" = "$OLD_GID" ] || fail "UID/GID changés"
+id -nG any2s3 | grep -w donnees >/dev/null || fail "groupe supplémentaire perdu"
+[ "$(getent passwd any2s3 | cut -d: -f6)" = /var/lib/any2s3 ] || fail "répertoire personnel"
+
+step "données et réglages repris"
+[ -L /var/lib/nfs2s3 ] && [ "$(readlink /var/lib/nfs2s3)" = any2s3 ] || fail "/var/lib/nfs2s3 n'est pas un lien vers any2s3"
+[ -L /etc/nfs2s3 ] || fail "/etc/nfs2s3 n'est pas un lien vers any2s3"
+test -f /var/lib/any2s3/server.db
+[ "$(stat -c %U:%G /var/lib/any2s3)" = any2s3:any2s3 ] || fail "propriétaire de /var/lib/any2s3"
+[ -z "$(find /var/lib/any2s3 ! -user any2s3 -print -quit)" ] || fail "fichiers d'état n'appartenant pas à any2s3"
+grep -q "session_hours: 13" /etc/any2s3/server.yaml || fail "server.yaml modifié non repris"
+grep -q "fichier env de l'administrateur" /etc/any2s3/env || fail "fichier env non repris"
+ls -la /etc/any2s3 /var/lib/any2s3
+
+step "service : any2s3 activé et démarré, l'ancien nom fonctionne"
+systemctl is-enabled any2s3
+systemctl is-active any2s3 || { journalctl -u any2s3 --no-pager | tail -40; fail "any2s3 n'est pas démarré"; }
+systemctl status nfs2s3 --no-pager | head -3
+systemctl is-active nfs2s3 >/dev/null || fail "l'alias nfs2s3.service ne répond pas"
+wait_api
+
+step "connexion avec le compte existant (en-tête any2s3, puis ancien en-tête nfs2s3)"
+login nfs2s3
+api GET /api/auth/me "" nfs2s3 | grep admin >/dev/null
+login any2s3
+api GET /api/secrets | grep s3-test >/dev/null || fail "secret perdu"
+api GET /api/profiles | grep "$NAME" >/dev/null || fail "profil perdu"
+
+step "la copie reprend seule et se termine"
+for _ in $(seq 1 180); do
+    ST=$(api GET /api/jobs/$NAME)
+    RUN=$(echo "$ST" | json 'd["running"]'); D=$(echo "$ST" | json 'd["counts"].get("done",{}).get("files",0)')
+    [ "$RUN" = False ] && [ "$D" -ge "$NFILES" ] && break
+    sleep 2
+done
+echo "$ST" | json 'd["counts"]'
+[ "$D" = "$NFILES" ] || fail "copie non terminée ($D / $NFILES)"
+echo "$ST" | json 'd["counts"]' | grep failed >/dev/null && fail "fichiers en échec"
+RUNS=$(api GET /api/jobs/$NAME/runs | json 'len(d)')
+echo "lancements : $RUNS"
+[ "$RUNS" -ge 2 ] || fail "la reprise après mise à jour n'apparaît pas dans l'historique"
+
+step "objets S3 identiques à la source"
+python3.11 - <<'PY'
+import hashlib, os, sys
+sys.path.insert(0, "/w/tests")
+from s3disk import S3DiskServer
+st = S3DiskServer.__new__(S3DiskServer)
+from pathlib import Path
+st.root = Path("/srv/s3")
+n = 0
+for dirpath, _, files in os.walk("/srv/projets"):
+    for f in files:
+        p = os.path.join(dirpath, f)
+        key = "projets/" + os.path.relpath(p, "/srv/projets")
+        o = st.obj("migration", key).with_suffix(".data")
+        assert o.exists(), f"objet absent : {key}"
+        a = open(p, "rb").read()
+        b = open(o, "rb").read()
+        assert hashlib.sha256(a).digest() == hashlib.sha256(b).digest(), f"contenu différent : {key}"
+        n += 1
+print(f"{n} objets vérifiés octet par octet")
+PY
+
+step "journal d'activité lisible (ancien lancement inclus)"
+for RID in $(api GET /api/jobs/$NAME/runs | json '" ".join(r["run_id"] for r in d)'); do
+    N=$(api GET "/api/jobs/$NAME/log?run=$RID" | json 'len(d.get("lines", []))')
+    echo "lancement $RID : $N lignes de journal"
+done
+
+step "mise à jour any2s3 → any2s3 (réinstallation du même paquet) : rien ne bouge"
+dnf reinstall -y -q "$NEW_RPM"
+systemctl is-active any2s3
+[ "$(id -u any2s3)" = "$OLD_UID" ]
+grep -q "session_hours: 13" /etc/any2s3/server.yaml
+
+step "désinstallation : les données restent"
+dnf remove -y -q any2s3
+test -f /var/lib/any2s3/server.db
+! systemctl is-active any2s3 >/dev/null 2>&1
+
+echo
+echo "OK : passage nfs2s3 → any2s3 vérifié"

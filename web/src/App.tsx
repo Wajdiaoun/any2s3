@@ -36,7 +36,7 @@ function Login({ onLogin }: { onLogin: (m: Me) => void }) {
   return (
     <main className="login">
       <form className="card" onSubmit={submit} style={{ padding: 28, gap: 18 }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 10 }}><Logo /><h1 style={{ fontSize: 22 }}>nfs2s3</h1></div>
+        <div style={{ display: "flex", alignItems: "center", gap: 12 }}><Logo size={40} variant="light" /><h1 style={{ fontSize: 22 }}>any2s3</h1></div>
         <p className="muted" style={{ margin: 0 }}>Migration de fichiers vers S3</p>
         <div className="field"><label htmlFor="u">Utilisateur</label><input id="u" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus /></div>
         <div className="field"><label htmlFor="p">Mot de passe</label><input id="p" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></div>
@@ -53,14 +53,14 @@ function Shell({ me, children, onLogout }: { me: Me; children: ReactNode; onLogo
   return (
     <div className="shell">
       <nav className="side" aria-label="Navigation principale">
-        <div className="brand"><Logo />nfs2s3</div>
+        <div className="brand"><Logo />any2s3</div>
         <NavLink to="/" end><Icon name="dash" />Tableau de bord</NavLink>
         <NavLink to="/profiles" className={({ isActive }) => (isActive && !inPlanning ? "active" : "")}><Icon name="file" />Profils et tâches</NavLink>
         <NavLink to="/planning" className={() => (inPlanning ? "active" : "")}><Icon name="cal" />Planning</NavLink>
         {can(me, "admin") && <NavLink to="/admin"><Icon name="user" />Administration</NavLink>}
         <div className="side-foot">
           <div><strong>{me.username}</strong> · {me.role}</div>
-          <div>nfs2s3 {me.version}</div>
+          <div>any2s3 {me.version}</div>
           <button onClick={onLogout}>Se déconnecter</button>
         </div>
       </nav>
@@ -74,8 +74,8 @@ export default function App() {
   useEffect(() => {
     api.get<Me>("/api/auth/me").then(setMe).catch(() => setMe(null));
     const out = () => setMe(null);
-    window.addEventListener("nfs2s3:logout", out);
-    return () => window.removeEventListener("nfs2s3:logout", out);
+    window.addEventListener("any2s3:logout", out);
+    return () => window.removeEventListener("any2s3:logout", out);
   }, []);
   if (me === undefined) return null;
   if (me === null) return <ToastProvider><Login onLogin={setMe} /></ToastProvider>;

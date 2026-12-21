@@ -1,12 +1,12 @@
-# nfs2s3 – Document de conception (v1 à v3)
+# any2s3 – Document de conception (v1 à v3)
 
 20 décembre 2026 · Wajdi
 
 ## Contexte et objectifs
 
-nfs2s3 devient une application web auto-hébergée sur RHEL 9 qui migre des données fichier (NFS, SMB monté, disque local) vers tout stockage S3, avec reprise, planification, preuve d’intégrité et orchestration de plusieurs serveurs de copie.
+any2s3 devient une application web auto-hébergée sur RHEL 9 qui migre des données fichier (NFS, SMB monté, disque local) vers tout stockage S3, avec reprise, planification, preuve d’intégrité et orchestration de plusieurs serveurs de copie.
 
-**Point de départ.** Le dépôt [Wajdiaoun/nfs2s3](https://github.com/Wajdiaoun/nfs2s3) contient aujourd’hui un script Bash de 255 lignes (`nfs2s3.sh`) qui pilote rclone : copie sans suppression, reprise automatique avec attente croissante, limite de débit par plage horaire, vérification size/checksum/download, journal et rapport. Ses limites connues : un fichier interrompu repart de zéro, pas d’interface, pas de profils, un seul serveur.
+**Point de départ.** Le dépôt [Wajdiaoun/any2s3](https://github.com/Wajdiaoun/any2s3) contient aujourd’hui un script Bash de 255 lignes (`any2s3.sh`) qui pilote rclone : copie sans suppression, reprise automatique avec attente croissante, limite de débit par plage horaire, vérification size/checksum/download, journal et rapport. Ses limites connues : un fichier interrompu repart de zéro, pas d’interface, pas de profils, un seul serveur.
 
 **Objectifs du projet**
 
@@ -37,7 +37,7 @@ La v1 livre un outil complet sur un seul serveur ; la v2 le rend intelligent ; l
 
 Tout le travail se fait sur le serveur RHEL qui monte la source : le navigateur ne fait que piloter, et la copie continue quand il est fermé.
 
-![Architecture nfs2s3 : navigateur, nginx, serveur coordinateur (API, moteur, planificateur, bases), agents movers, source NFS et stockage S3](images/architecture.png)
+![Architecture any2s3 : navigateur, nginx, serveur coordinateur (API, moteur, planificateur, bases), agents movers, source NFS et stockage S3](images/architecture.png)
 
 L’API reçoit les ordres, le planificateur fixe à chaque minute le débit et le nombre de workers, et le moteur lit la source NFS puis écrit vers le S3, en notant chaque fichier et chaque part dans le journal de la tâche. En v3, des agents movers passent par le même point d’entrée HTTPS (mTLS) pour recevoir des unités de travail du coordinateur.
 
@@ -69,7 +69,7 @@ Le moteur est une bibliothèque Python sans dépendance à l’interface : la m�
 
 ## Modèle de données
 
-Deux niveaux de stockage : une base centrale `nfs2s3.db` (profils, tâches, utilisateurs) et un journal SQLite par tâche (`jobs/<id>.db`), pour qu’une tâche de 100 millions de fichiers ne ralentisse pas le reste.
+Deux niveaux de stockage : une base centrale `any2s3.db` (profils, tâches, utilisateurs) et un journal SQLite par tâche (`jobs/<id>.db`), pour qu’une tâche de 100 millions de fichiers ne ralentisse pas le reste.
 
 | Table | Base | Contenu principal | Version |
 | --- | --- | --- | --- |
@@ -218,7 +218,7 @@ Le certificat contient la racine, les compteurs, les dates, le profil (sans secr
 - `manifest.jsonl.zst` : une ligne par fichier, compressée ;
 - `certificate.pdf` : la version lisible pour un auditeur ou un client.
 
-La vérification se fait sans l’application, avec la CLI seule : `nfs2s3 cert verify` contrôle la signature, recalcule la racine depuis le manifeste et, au choix, relit tout ou un échantillon d’objets. Pour prouver qu’un fichier précis faisait partie de la migration, la CLI fournit sa preuve de Merkle (une vingtaine de hash), sans révéler le reste du manifeste.
+La vérification se fait sans l’application, avec la CLI seule : `any2s3 cert verify` contrôle la signature, recalcule la racine depuis le manifeste et, au choix, relit tout ou un échantillon d’objets. Pour prouver qu’un fichier précis faisait partie de la migration, la CLI fournit sa preuve de Merkle (une vingtaine de hash), sans révéler le reste du manifeste.
 
 Option : déposer le certificat dans un bucket avec Object Lock (mode compliance), pour qu’il ne puisse plus être modifié ni supprimé.
 
@@ -245,12 +245,12 @@ L’assistant transforme la bascule, aujourd’hui faite à la main avec des scr
 
 ## Plusieurs movers coordonnés
 
-En v3, un serveur nfs2s3 joue le rôle de coordinateur et répartit une tâche entre plusieurs agents movers RHEL qui montent tous la même source ; le débit total croît presque linéairement jusqu’à la limite du NAS ou du S3.
+En v3, un serveur any2s3 joue le rôle de coordinateur et répartit une tâche entre plusieurs agents movers RHEL qui montent tous la même source ; le débit total croît presque linéairement jusqu’à la limite du NAS ou du S3.
 
 **Rôles**
 
 - **Coordinateur** : l’application complète (interface, API, base centrale). Il découpe le scan en unités de travail (un sous-répertoire ou un lot d’environ 10 000 fichiers / 50 Gio) et suit leur état.
-- **Agent** : le même paquet lancé en mode `nfs2s3 agent`, sans interface. Il demande une unité, la copie avec le moteur standard, renvoie ses compteurs et métriques, puis en demande une autre.
+- **Agent** : le même paquet lancé en mode `any2s3 agent`, sans interface. Il demande une unité, la copie avec le moteur standard, renvoie ses compteurs et métriques, puis en demande une autre.
 
 **Protocole.** Les agents initient toutes les connexions vers le coordinateur (HTTPS + WebSocket), ce qui évite d’ouvrir des ports sur les movers. Chaque agent s’enregistre avec un jeton d’inscription à usage unique, puis s’authentifie par certificat client (mTLS).
 
@@ -316,18 +316,18 @@ L’interface est une application React (Vite + TypeScript) servie par le backen
 | `POST /api/agents/register`, `WS /api/agents/{id}` | Agents movers (v3) |
 | `GET /metrics` | Métriques Prometheus |
 
-**CLI.** `nfs2s3` reprend les mêmes fonctions (`profile`, `job`, `audit`, `cert`, `agent`) et parle soit au moteur local, soit à l’API d’un serveur distant. Le script Bash actuel reste disponible dans `legacy/` pour ceux qui l’utilisent déjà.
+**CLI.** `any2s3` reprend les mêmes fonctions (`profile`, `job`, `audit`, `cert`, `agent`) et parle soit au moteur local, soit à l’API d’un serveur distant. Le script Bash actuel reste disponible dans `legacy/` pour ceux qui l’utilisent déjà.
 
 ## Sécurité
 
 L’outil détient des clés S3 et lit des données métier : il est traité comme un composant d’infrastructure sensible, fermé par défaut.
 
-- **Authentification** : comptes locaux (mot de passe hashé en Argon2id, verrouillage après 5 échecs) ; LDAP / Active Directory en v2 ; OIDC (SSO) en option v3. Pas de compte par défaut : le premier administrateur est créé par `nfs2s3 admin create`.
+- **Authentification** : comptes locaux (mot de passe hashé en Argon2id, verrouillage après 5 échecs) ; LDAP / Active Directory en v2 ; OIDC (SSO) en option v3. Pas de compte par défaut : le premier administrateur est créé par `any2s3 admin create`.
 - **Rôles** : `admin` (tout), `operator` (lancer et piloter les tâches, gérer les profils), `viewer` (lecture seule). Les secrets ne sont visibles par personne, seulement remplaçables par un admin.
 - **Session** : cookie `HttpOnly`, `Secure`, `SameSite=Strict`, protection CSRF, expiration après inactivité.
 - **Transport** : HTTPS obligatoire via nginx, certificat de la CA interne, TLS 1.2 minimum. mTLS entre coordinateur et agents (v3).
 - **Explorateur de fichiers** : limité à une liste de racines autorisées (`/mnt/...`) ; aucun accès à `/etc`, `/root` ou aux autres chemins système.
-- **Moindre privilège** : le service tourne sous un utilisateur dédié `nfs2s3`, sans root. Les droits de lecture sur la source passent par un groupe ou des ACL, et le service unit systemd est durci (`ProtectSystem=strict`, `NoNewPrivileges=yes`, `ReadWritePaths` limités).
+- **Moindre privilège** : le service tourne sous un utilisateur dédié `any2s3`, sans root. Les droits de lecture sur la source passent par un groupe ou des ACL, et le service unit systemd est durci (`ProtectSystem=strict`, `NoNewPrivileges=yes`, `ReadWritePaths` limités).
 - **Journal d’audit** : connexions, création ou modification de profil, lancement, pause, arrêt, export, bascule ; non modifiable depuis l’interface.
 - **Côté S3** : recommander un compte dédié à la migration avec une policy limitée aux buckets cibles (`PutObject`, `GetObject`, `ListBucket`, multipart), sans `DeleteObject` sauf en mode sync avec suppression.
 - **Chaîne logicielle** : dépendances verrouillées, scan `pip-audit` et `npm audit` dans la CI, image conteneur signée.
@@ -340,14 +340,14 @@ Chaque tâche est suivable hors de l’interface : par métriques, par journaux 
 
 | Métrique | Type | Sens |
 | --- | --- | --- |
-| `nfs2s3_bytes_transferred_total{job}` | compteur | Octets envoyés |
-| `nfs2s3_files_total{job,status}` | compteur | Fichiers par statut |
-| `nfs2s3_throughput_bytes{job}` | jauge | Débit instantané |
-| `nfs2s3_workers{job}` | jauge | Workers actifs (migration polie) |
-| `nfs2s3_source_latency_seconds{job}` | histogramme | Latence de la source |
-| `nfs2s3_s3_errors_total{job,code}` | compteur | Erreurs S3 par code |
-| `nfs2s3_eta_timestamp{job}` | jauge | Heure de fin estimée |
-| `nfs2s3_deadline_margin_seconds{job}` | jauge | Avance ou retard sur l’échéance |
+| `any2s3_bytes_transferred_total{job}` | compteur | Octets envoyés |
+| `any2s3_files_total{job,status}` | compteur | Fichiers par statut |
+| `any2s3_throughput_bytes{job}` | jauge | Débit instantané |
+| `any2s3_workers{job}` | jauge | Workers actifs (migration polie) |
+| `any2s3_source_latency_seconds{job}` | histogramme | Latence de la source |
+| `any2s3_s3_errors_total{job,code}` | compteur | Erreurs S3 par code |
+| `any2s3_eta_timestamp{job}` | jauge | Heure de fin estimée |
+| `any2s3_deadline_margin_seconds{job}` | jauge | Avance ou retard sur l’échéance |
 
 Un tableau de bord Grafana prêt à importer est fourni dans `deploy/grafana/`.
 
@@ -366,12 +366,12 @@ Deux modes d’installation, avec le même comportement : un conteneur Podman g�
 **Mode conteneur (Podman + Quadlet)**
 
 - Image unique contenant l’API, le moteur et l’interface compilée ; le même binaire sert de coordinateur ou d’agent selon la commande.
-- Fichier `/etc/containers/systemd/nfs2s3.container` : démarrage au boot, redémarrage automatique, volumes `/var/lib/nfs2s3` (bases, journaux, certificats) et sources NFS montées en lecture seule (`:ro`).
-- Mise à jour : nouvelle image, `systemctl restart nfs2s3` ; les tâches reprennent seules grâce au journal.
+- Fichier `/etc/containers/systemd/any2s3.container` : démarrage au boot, redémarrage automatique, volumes `/var/lib/any2s3` (bases, journaux, certificats) et sources NFS montées en lecture seule (`:ro`).
+- Mise à jour : nouvelle image, `systemctl restart any2s3` ; les tâches reprennent seules grâce au journal.
 
 **Mode natif**
 
-- Python 3.12 de l’AppStream RHEL 9, venv dans `/opt/nfs2s3`, utilisateur système `nfs2s3`, unité systemd durcie fournie. Un RPM est prévu en v2.
+- Python 3.12 de l’AppStream RHEL 9, venv dans `/opt/any2s3`, utilisateur système `any2s3`, unité systemd durcie fournie. Un RPM est prévu en v2.
 
 **nginx en frontal** (paquet RHEL) : TLS avec le certificat de la CA interne, redirection HTTP vers HTTPS, proxy vers `127.0.0.1:8080`, support WebSocket, taille d’en-têtes et timeouts adaptés.
 
@@ -387,16 +387,16 @@ setsebool -P virt_use_nfs 1                  # conteneur -> montages NFS (à val
 
 **Dimensionnement indicatif d’un mover** : 8 vCPU, 16 Go de RAM, 2 × 10 GbE (bond LACP), disque local de 50 Go pour les journaux SQLite. Le hash SHA-256 consomme environ un cœur par 1 Go/s ; au-delà, ajouter des cœurs ou des movers.
 
-**Sauvegarde** : `/var/lib/nfs2s3` (bases et clé de signature) ; la clé maître des secrets se sauvegarde à part.
+**Sauvegarde** : `/var/lib/any2s3` (bases et clé de signature) ; la clé maître des secrets se sauvegarde à part.
 
 ## Structure du dépôt
 
-Le dépôt existant `Wajdiaoun/nfs2s3` garde son nom et sa licence MIT ; le script actuel passe dans `legacy/` et la nouvelle application s’organise ainsi :
+Le dépôt existant `Wajdiaoun/any2s3` garde son nom et sa licence MIT ; le script actuel passe dans `legacy/` et la nouvelle application s’organise ainsi :
 
 ```text
-nfs2s3/
-├── legacy/nfs2s3.sh            # script Bash actuel (rclone), conservé
-├── src/nfs2s3/
+any2s3/
+├── legacy/any2s3.sh            # script Bash actuel (rclone), conservé
+├── src/any2s3/
 │   ├── core/                   # moteur : aucune dépendance web
 │   │   ├── scanner.py          # parcours parallèle, delta par mtime de répertoire
 │   │   ├── transfer.py         # PutObject / multipart avec reprise
@@ -411,13 +411,13 @@ nfs2s3/
 │   ├── api/                    # FastAPI : routes, WebSocket, auth
 │   ├── cluster/                # coordinateur, agent, baux, work-stealing (v3)
 │   ├── assistant/              # outils et fournisseurs IA (v3)
-│   └── cli.py                  # commande nfs2s3
+│   └── cli.py                  # commande any2s3
 ├── web/                        # React + Vite + TypeScript
 ├── deploy/
 │   ├── Containerfile
-│   ├── quadlet/nfs2s3.container
-│   ├── systemd/nfs2s3.service
-│   ├── nginx/nfs2s3.conf
+│   ├── quadlet/any2s3.container
+│   ├── systemd/any2s3.service
+│   ├── nginx/any2s3.conf
 │   └── grafana/dashboard.json
 ├── tests/
 │   ├── unit/

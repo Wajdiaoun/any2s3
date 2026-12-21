@@ -1,4 +1,4 @@
-"""Arrêts brutaux, interruptions et reprise, via la vraie commande nfs2s3 dans un sous-processus."""
+"""Arrêts brutaux, interruptions et reprise, via la vraie commande any2s3 dans un sous-processus."""
 
 from __future__ import annotations
 
@@ -33,8 +33,8 @@ def write_profile(path: Path, name: str, src: Path, endpoint: str, bucket: str, 
     return path
 
 
-def nfs2s3(state: Path, *args, **popen):
-    cmd = [sys.executable, "-m", "nfs2s3", "--state-dir", str(state), *args]
+def any2s3(state: Path, *args, **popen):
+    cmd = [sys.executable, "-m", "any2s3", "--state-dir", str(state), *args]
     env = {**os.environ, "AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test"}
     return subprocess.Popen(cmd, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, **popen)
 
@@ -77,14 +77,14 @@ def big_src(tmp_path):
 def test_kill9_then_resume_without_resending(big_src, tmp_path, s3_endpoint, s3, bucket):
     state = tmp_path / "state"
     prof = write_profile(tmp_path / "p.yaml", "crash", big_src, s3_endpoint, bucket, rate="8MiB/s")
-    proc = nfs2s3(state, "run", str(prof), "--no-progress")
+    proc = any2s3(state, "run", str(prof), "--no-progress")
     wait_parts(state, "crash", 4, proc)
     proc.send_signal(signal.SIGKILL)
     proc.wait()
     assert proc.returncode == -signal.SIGKILL
 
     prof = write_profile(tmp_path / "p.yaml", "crash", big_src, s3_endpoint, bucket)  # sans limite
-    proc = nfs2s3(state, "run", str(prof), "--no-progress")
+    proc = any2s3(state, "run", str(prof), "--no-progress")
     out, err = proc.communicate(timeout=120)
     assert proc.returncode == 0, (out, err)
     summary = last_summary(state, "crash")
@@ -99,19 +99,19 @@ def test_kill9_then_resume_without_resending(big_src, tmp_path, s3_endpoint, s3,
 def test_sigint_is_graceful_and_resumable(big_src, tmp_path, s3_endpoint, s3, bucket):
     state = tmp_path / "state"
     prof = write_profile(tmp_path / "p.yaml", "intr", big_src, s3_endpoint, bucket, rate="8MiB/s")
-    proc = nfs2s3(state, "run", str(prof), "--no-progress")
+    proc = any2s3(state, "run", str(prof), "--no-progress")
     wait_parts(state, "intr", 2, proc)
     proc.send_signal(signal.SIGINT)
     out, err = proc.communicate(timeout=60)
     assert proc.returncode == 3, (out, err)
     assert "interrompu" in out
 
-    status = nfs2s3(state, "status", str(prof), "--json")
+    status = any2s3(state, "status", str(prof), "--json")
     out, _ = status.communicate(timeout=30)
     assert json.loads(out)["in_progress"]["files"] == 1
 
     prof = write_profile(tmp_path / "p.yaml", "intr", big_src, s3_endpoint, bucket)
-    proc = nfs2s3(state, "run", str(prof), "--no-progress")
+    proc = any2s3(state, "run", str(prof), "--no-progress")
     out, err = proc.communicate(timeout=120)
     assert proc.returncode == 0, (out, err)
     assert last_summary(state, "intr")["bytes_resumed"] > 0
@@ -121,9 +121,9 @@ def test_sigint_is_graceful_and_resumable(big_src, tmp_path, s3_endpoint, s3, bu
 def test_second_run_is_locked(big_src, tmp_path, s3_endpoint, bucket):
     state = tmp_path / "state"
     prof = write_profile(tmp_path / "p.yaml", "lock", big_src, s3_endpoint, bucket, rate="8MiB/s")
-    first = nfs2s3(state, "run", str(prof), "--no-progress")
+    first = any2s3(state, "run", str(prof), "--no-progress")
     wait_parts(state, "lock", 1, first)
-    second = nfs2s3(state, "run", str(prof), "--no-progress")
+    second = any2s3(state, "run", str(prof), "--no-progress")
     _, err = second.communicate(timeout=30)
     assert second.returncode == 75 and "tourne déjà" in err
     first.send_signal(signal.SIGTERM)
@@ -134,7 +134,7 @@ def test_second_run_is_locked(big_src, tmp_path, s3_endpoint, bucket):
 def test_upload_lost_on_server_restarts_cleanly(big_src, tmp_path, s3_endpoint, s3, bucket):
     state = tmp_path / "state"
     prof = write_profile(tmp_path / "p.yaml", "lost", big_src, s3_endpoint, bucket, rate="8MiB/s")
-    proc = nfs2s3(state, "run", str(prof), "--no-progress")
+    proc = any2s3(state, "run", str(prof), "--no-progress")
     wait_parts(state, "lost", 3, proc)
     proc.send_signal(signal.SIGKILL)
     proc.wait()
@@ -143,7 +143,7 @@ def test_upload_lost_on_server_restarts_cleanly(big_src, tmp_path, s3_endpoint, 
         s3.abort_multipart_upload(Bucket=bucket, Key=up["Key"], UploadId=up["UploadId"])
 
     prof = write_profile(tmp_path / "p.yaml", "lost", big_src, s3_endpoint, bucket)
-    proc = nfs2s3(state, "run", str(prof), "--no-progress")
+    proc = any2s3(state, "run", str(prof), "--no-progress")
     out, err = proc.communicate(timeout=120)
     assert proc.returncode == 0, (out, err)
     assert assert_identical(s3, bucket, big_src) == 2

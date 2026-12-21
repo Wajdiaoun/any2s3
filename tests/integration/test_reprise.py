@@ -11,13 +11,13 @@ import time
 import pytest
 from fastapi.testclient import TestClient
 
-from nfs2s3.core import health as H_
-from nfs2s3.core import journal as J
-from nfs2s3.core.engine import Job
-from nfs2s3.core.scanner import SourceUnavailable, scan
-from nfs2s3.profiles.model import Profile
-from nfs2s3.web.app import create_app
-from nfs2s3.web.store import ServerConfig, ServerDB
+from any2s3.core import health as H_
+from any2s3.core import journal as J
+from any2s3.core.engine import Job
+from any2s3.core.scanner import SourceUnavailable, scan
+from any2s3.profiles.model import Profile
+from any2s3.web.app import create_app
+from any2s3.web.store import ServerConfig, ServerDB
 
 from ..conftest import _Base, write_file
 from .test_web import PWD, H, login, profile_body, wait_done
@@ -171,7 +171,7 @@ def test_scan_stops_cleanly_when_source_fails(tmp_path):
             raise OSError(errno.EIO, "Input/output error")
         return real(path)
 
-    import nfs2s3.core.scanner as S
+    import any2s3.core.scanner as S
 
     old = S.os.scandir
     S.os.scandir = failing

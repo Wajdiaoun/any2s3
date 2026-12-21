@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Construit l'ISO d'installation nfs2s3 (Rocky Linux 9 + nfs2s3, hors ligne).
+# Construit l'ISO d'installation any2s3 (Rocky Linux 9 + any2s3, hors ligne).
 # À lancer sur Rocky/Alma/RHEL 9 en root (ou dans un conteneur rockylinux:9 --privileged) :
 #
-#   iso/build-iso.sh dist/nfs2s3-0.3.0-1.el9.x86_64.rpm      → dist/nfs2s3-0.3.0-rocky9-x86_64.iso
+#   iso/build-iso.sh dist/any2s3-0.3.0-1.el9.x86_64.rpm      → dist/any2s3-0.3.0-rocky9-x86_64.iso
 #
-# Variables : ROOT_PASSWORD (défaut « nfs2s3 »), BOOT_ISO (ISO de boot Rocky déjà téléchargée).
+# Variables : ROOT_PASSWORD (défaut « any2s3 »), BOOT_ISO (ISO de boot Rocky déjà téléchargée).
 set -euo pipefail
 
-RPM="$(readlink -f "${1:?usage : iso/build-iso.sh <nfs2s3.rpm>}")"
+RPM="$(readlink -f "${1:?usage : iso/build-iso.sh <any2s3.rpm>}")"
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 VERSION="$(rpm -qp --qf '%{VERSION}' "$RPM")"
-ROOT_PASSWORD="${ROOT_PASSWORD:-nfs2s3}"
-WORK="$(mktemp -d /var/tmp/nfs2s3-iso.XXXX)"
+ROOT_PASSWORD="${ROOT_PASSWORD:-any2s3}"
+WORK="$(mktemp -d /var/tmp/any2s3-iso.XXXX)"
 trap 'rm -rf "$WORK"' EXIT
-OUT="$ROOT/dist/nfs2s3-$VERSION-rocky9-x86_64.iso"
+OUT="$ROOT/dist/any2s3-$VERSION-rocky9-x86_64.iso"
 MIRROR="${MIRROR:-https://download.rockylinux.org/pub/rocky/9}"
 
 dnf install -y -q lorax xorriso createrepo_c dnf-plugins-core openssl >/dev/null
@@ -28,8 +28,8 @@ if [ -z "${BOOT_ISO:-}" ]; then
     echo "$EXPECTED  $BOOT_ISO" | sha256sum -c -
 fi
 
-echo "==> dépôt de paquets embarqué (installation minimale + nfs2s3)"
-REPO="$WORK/nfs2s3-repo"
+echo "==> dépôt de paquets embarqué (installation minimale + any2s3)"
+REPO="$WORK/any2s3-repo"
 mkdir -p "$REPO/Packages" "$WORK/installroot"
 PKGS=(@core kernel nginx firewalld chrony openssh-server openssl curl nfs-utils cifs-utils
       policycoreutils-python-utils glibc-langpack-fr glibc-langpack-en langpacks-core-fr
@@ -64,8 +64,8 @@ ksvalidator "$WORK/ks.cfg" 2>/dev/null || true
 echo "==> ISO finale"
 mkdir -p "$ROOT/dist"
 MKKS_ARGS=(--ks "$WORK/ks.cfg" --add "$REPO"
-           -R "Install Rocky Linux" "Installer nfs2s3 (EFFACE le premier disque) - Rocky Linux"
-           -R "Test this media & install Rocky Linux" "Tester le support puis installer nfs2s3 - Rocky Linux")
+           -R "Install Rocky Linux" "Installer any2s3 (EFFACE le premier disque) - Rocky Linux"
+           -R "Test this media & install Rocky Linux" "Tester le support puis installer any2s3 - Rocky Linux")
 if mkksiso --help 2>&1 | grep -q -- '--rm-args'; then
     MKKS_ARGS+=(--rm-args "rd.live.check")
 fi

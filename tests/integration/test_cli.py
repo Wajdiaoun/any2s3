@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import yaml
 
-from nfs2s3.cli import main
+from any2s3.cli import main
 
 from ..conftest import write_file
 
@@ -27,7 +27,7 @@ def test_profile_commands(tmp_path, capsys):
 
 def test_secret_and_connection_test(tmp_path, s3_endpoint, bucket, capsys, monkeypatch):
     state = tmp_path / "state"
-    monkeypatch.setenv("NFS2S3_SECRET_VALUE", "test")
+    monkeypatch.setenv("ANY2S3_SECRET_VALUE", "test")
     assert main(["--state-dir", str(state), "secret", "set", "s3-local", "--s3", "--access-key", "test"]) == 0
     assert main(["--state-dir", str(state), "secret", "list"]) == 0
     assert "s3-local" in capsys.readouterr().out

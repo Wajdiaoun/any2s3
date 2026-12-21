@@ -4,7 +4,7 @@ import react from "@vitejs/plugin-react";
 export default defineConfig({
   plugins: [react()],
   build: {
-    outDir: "../src/nfs2s3/web/static",
+    outDir: "../src/any2s3/web/static",
     emptyOutDir: true,
     sourcemap: false,
   },
