@@ -48,7 +48,6 @@ mkdir -p %{buildroot}/opt/any2s3 %{buildroot}%{_bindir} %{buildroot}%{_unitdir} 
 cp -a lib %{buildroot}/opt/any2s3/lib
 install -m 0644 any2s3-main.py %{buildroot}/opt/any2s3/any2s3-main.py
 install -m 0755 any2s3.sh %{buildroot}%{_bindir}/any2s3
-%{_bindir}/nfs2s3
 ln -s any2s3 %{buildroot}%{_bindir}/nfs2s3
 install -m 0644 any2s3.service %{buildroot}%{_unitdir}/any2s3.service
 install -m 0640 server.yaml %{buildroot}%{_sysconfdir}/any2s3/server.yaml
@@ -172,6 +171,7 @@ exit 0
 %doc %{_docdir}/any2s3/profil-exemple.yaml
 /opt/any2s3
 %{_bindir}/any2s3
+%{_bindir}/nfs2s3
 %{_unitdir}/any2s3.service
 %dir %attr(0750, root, any2s3) %{_sysconfdir}/any2s3
 %config(noreplace) %attr(0640, root, any2s3) %{_sysconfdir}/any2s3/server.yaml

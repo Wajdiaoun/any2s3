@@ -153,7 +153,9 @@ api GET /api/profiles | grep "$NAME" >/dev/null || fail "profil perdu"
 step "la copie reprend seule et se termine"
 for _ in $(seq 1 180); do
     ST=$(api GET /api/jobs/$NAME)
-    RUN=$(echo "$ST" | json 'd["running"]'); D=$(echo "$ST" | json 'd["counts"].get("done",{}).get("files",0)')
+    # copiés + déjà identiques sur S3 (un fichier fini pendant l'arrêt n'est pas renvoyé)
+    RUN=$(echo "$ST" | json 'd["running"]')
+    D=$(echo "$ST" | json 'sum(d["counts"].get(k,{}).get("files",0) for k in ("done","skipped"))')
     [ "$RUN" = False ] && [ "$D" -ge "$NFILES" ] && break
     sleep 2
 done
