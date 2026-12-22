@@ -518,7 +518,7 @@ def test_english_interface_and_language_choice(live_server):
         page.get_by_role("button", name="Start").click()
         pw.expect(page.locator(".status").first).to_have_text("Completed", timeout=60000)
         pw.expect(page.get_by_text("Copied (all runs)")).to_be_visible()
-        assert _re.search(r"\d+(\.\d+)? (KiB|MiB)", page.locator("body").inner_text())   # unités anglaises
+        assert _re.search(r"\d+(\.\d+)?\s(KiB|MiB)", page.locator("body").inner_text())   # unités anglaises
         _no_french(page, "job summary")
         page.get_by_role("tab", name="Files").click()
         pw.expect(page.get_by_role("button", name="video.bin")).to_be_visible()
@@ -591,4 +591,143 @@ def test_phone_layout(live_server):
         assert tabs.evaluate("e => getComputedStyle(e).overflowX") == "auto"
         assert page.evaluate("document.documentElement.scrollWidth") <= 392   # rien ne déborde de l'écran
         shot(page, "20-telephone-tache")
+        browser.close()
+
+
+def _signed_in(p, base, **ctx):
+    browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, **{"locale": "fr-FR", **ctx})
+    errors: list[str] = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.goto(base)
+    page.locator("#u").fill("alice")
+    page.locator("#p").fill(PWD)
+    page.locator("form button.primary").click()
+    pw.expect(page.locator(".side")).to_be_visible()
+    return browser, page, errors
+
+
+def test_supervision_screens(live_server, s3, tmp_path):
+    """Graphiques d'entreprise : ce que l'écran montre et exporte = ce que contient le bucket."""
+    base, src, endpoint, bucket = live_server
+    body = {"source": {"path": str(src)},
+            "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "sup/", "credentials": "env"},
+            "copy": {"workers": 2, "part_size": "5MiB", "multipart_threshold": "8MiB", "memory_budget": "64MiB",
+                     "rate": "1500KiB/s"}}
+    h = {"X-Requested-With": "any2s3"}
+    with pw.sync_playwright() as p:
+        browser, page, errors = _signed_in(p, base)
+        assert page.request.put(f"{base}/api/profiles/sup", data=body, headers=h).ok
+        page.goto(f"{base}/jobs/sup")
+        page.get_by_role("button", name="Lancer").click()
+        # en direct : la limite de débit est désignée pendant la copie, pas seulement à la fin
+        pw.expect(page.get_by_text("La limite de débit freine la copie")).to_be_visible(timeout=15000)
+        pw.expect(page.locator(".status").first).to_have_text("Terminée", timeout=60000)
+        total = sum(o["Size"] for o in s3.list_objects_v2(Bucket=bucket, Prefix="sup/")["Contents"])
+        assert total == sum(f.stat().st_size for f in src.rglob("*") if f.is_file())
+
+        # courbe : l'export CSV intégré redonne le volume copié
+        with page.expect_download() as d:
+            page.get_by_role("button", name="CSV").click()
+        rows = [r.split(";") for r in Path(d.value.path()).read_text("utf-8-sig").splitlines()]
+        assert rows[0][0] == "Heure" and rows[0][2] == "Débit (o/s)"
+        assert abs(sum(float(r[1]) * float(r[2]) for r in rows[1:]) - total) < total * 0.02
+        with page.expect_download() as d:
+            page.get_by_role("button", name="Image PNG").click()
+        png = Path(d.value.path()).read_bytes()
+        assert png[:8] == b"\x89PNG\r\n\x1a\n" and len(png) > 8000
+        page.get_by_role("button", name="Valeurs", exact=True).click()
+        assert page.locator(".chart-table tbody tr").count() == len(rows) - 1
+
+        # agrandir une période à la souris, puis revenir
+        box = page.locator(".chart .plot").bounding_box()
+        y = box["y"] + 60
+        page.mouse.move(box["x"] + box["width"] * 0.3, y)
+        page.mouse.down()
+        page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=6)
+        page.mouse.up()
+        pw.expect(page.get_by_text("Volume (période agrandie)")).to_be_visible()
+        assert page.locator(".chart-table tbody tr").count() < len(rows) - 1
+        page.get_by_role("button", name="Voir toute la durée").click()
+        assert page.locator(".chart-table tbody tr").count() == len(rows) - 1
+
+        # analyse
+        page.get_by_role("tab", name="Analyse").click()
+        pw.expect(page.get_by_role("heading", name="Périmètre de la migration")).to_be_visible(timeout=15000)
+        assert "vue=analyse" in page.url
+        docs = page.locator("tr", has=page.get_by_role("rowheader", name="docs", exact=True))
+        pw.expect(docs).to_contain_text("30")
+        pw.expect(docs).to_contain_text("100 %")
+        page.get_by_role("button", name="video.bin").click()          # fiche ouverte depuis l'analyse
+        pw.expect(page.get_by_role("dialog")).to_contain_text("video.bin")
+        page.get_by_role("dialog").get_by_role("button", name="Fermer").first.click()
+        shot(page, "30-analyse")
+
+        # rapport imprimable
+        page.get_by_role("link", name="Rapport").click()
+        pw.expect(page.get_by_role("heading", name="Rapport de migration : sup")).to_be_visible(timeout=15000)
+        pw.expect(page.get_by_role("heading", name="Migration complète")).to_be_visible()
+        pw.expect(page.get_by_text("Contrôle d'intégrité")).to_be_visible()
+        page.emulate_media(media="print")
+        assert not page.locator(".side").is_visible() and not page.locator(".no-print").first.is_visible()
+        page.emulate_media(media="screen")
+        shot(page, "31-rapport")
+
+        # deuxième lancement : comparaison dans l'historique, détail en cliquant une barre
+        page.goto(f"{base}/jobs/sup")
+        page.get_by_role("button", name="Lancer / reprendre").click()
+        for _ in range(100):
+            if len(page.request.get(f"{base}/api/jobs/sup/runs").json()) == 2:
+                break
+            time.sleep(0.2)
+        page.get_by_role("tab", name="Historique").click()
+        pw.expect(page.get_by_role("heading", name="Comparaison des lancements")).to_be_visible()
+        page.locator(".runs-compare svg g").first.click()
+        pw.expect(page.get_by_text("Lancement du", exact=False)).to_be_visible()
+
+        # tableau de bord : activité, derniers lancements, serveur
+        page.goto(base)
+        pw.expect(page.get_by_role("heading", name="Activité")).to_be_visible()
+        api = page.request.get(f"{base}/api/overview?period=6h").json()
+        assert api["totals"]["bytes"] == total and api["runs"]["completed"] == 2
+        page.get_by_role("button", name="6 h", exact=True).click()
+        with page.expect_download() as d:
+            page.locator("section", has=page.get_by_role("heading", name="Activité")).get_by_role("button", name="CSV").click()
+        out = [r.split(";") for r in Path(d.value.path()).read_text("utf-8-sig").splitlines()]
+        assert out[0][-1] == "Total (octets)" and sum(int(r[-1]) for r in out[1:]) == total and len(out) == 73
+        pw.expect(page.get_by_role("heading", name="Derniers lancements terminés")).to_be_visible()
+        pw.expect(page.get_by_role("heading", name="Serveur any2s3")).to_be_visible()
+        for period in ("24 h", "7 jours", "30 jours", "90 jours"):
+            page.get_by_role("button", name=period, exact=True).click()
+            pw.expect(page.locator(".chart .hit").first).to_be_attached()
+        page.get_by_role("button", name="Fichiers", exact=True).click()
+        shot(page, "32-tableau-de-bord")
+        # la ligne entière d'une tâche est cliquable
+        page.locator("tr.click td").nth(1).click()
+        pw.expect(page.get_by_role("heading", name="sup", exact=True)).to_be_visible()
+        assert not errors, errors
+        browser.close()
+
+
+def test_supervision_in_english(live_server):
+    base, src, endpoint, bucket = live_server
+    body = {"source": {"path": str(src)}, "logs": {"lang": "en"},
+            "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "sup-en/", "credentials": "env"}}
+    with pw.sync_playwright() as p:
+        browser, page, errors = _signed_in(p, base, locale="en-US")
+        h = {"X-Requested-With": "any2s3"}
+        assert page.request.put(f"{base}/api/profiles/reports", data=body, headers=h).ok
+        assert page.request.post(f"{base}/api/jobs/reports/start", data={}, headers=h).ok
+        page.goto(f"{base}/jobs/reports?vue=analyse")
+        pw.expect(page.get_by_role("heading", name="Migration scope")).to_be_visible(timeout=20000)
+        pw.expect(page.locator(".status").first).to_have_text("Completed", timeout=60000)
+        _no_french(page, "analyse")
+        page.get_by_role("link", name="Report", exact=True).click()
+        pw.expect(page.get_by_role("heading", name="Migration complete")).to_be_visible(timeout=15000)
+        _no_french(page, "rapport")
+        page.goto(base)
+        pw.expect(page.get_by_role("heading", name="any2s3 server")).to_be_visible()
+        time.sleep(3)
+        _no_french(page, "tableau de bord")
+        assert not errors, errors
         browser.close()

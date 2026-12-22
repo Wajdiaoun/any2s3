@@ -8,11 +8,14 @@ import { lang, LOCALE, plural, t } from "./i18n";
 
 const UNITS = lang === "en" ? ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] : ["o", "Kio", "Mio", "Gio", "Tio", "Pio"];
 
+/** Espace insécable normale entre les milliers : la fine est presque invisible dans la police de l'interface. */
+const group = (s: string) => s.replace(/\u202f/g, "\u00a0");
+
 /** Nombre décimal dans la langue : trois chiffres significatifs au plus, zéros inutiles retirés. */
 export function num(v: number, digits?: number): string {
   const a = Math.abs(v);
   const max = digits ?? (a < 10 ? 2 : a < 100 ? 1 : 0);
-  return v.toLocaleString(LOCALE, { maximumFractionDigits: max });
+  return group(v.toLocaleString(LOCALE, { maximumFractionDigits: max }));
 }
 
 /** Taille en deux morceaux (valeur, unité) : pour les grands chiffres des indicateurs. */
@@ -28,7 +31,7 @@ export function sizeParts(n: number | undefined | null): [string, string] {
 
 export function size(n: number | undefined | null): string {
   const [v, u] = sizeParts(n);
-  return `${v} ${u}`;
+  return `${v}\u00a0${u}`;   // le nombre et son unité restent sur la même ligne
 }
 
 export function speedParts(bps: number | undefined | null): [string, string] {
@@ -47,7 +50,7 @@ export function limit(rate: number | null | undefined): string {
 }
 
 export function int(n: number | undefined | null): string {
-  return Number(n || 0).toLocaleString(LOCALE);
+  return group(Number(n || 0).toLocaleString(LOCALE));
 }
 
 /** « 1 fichier », « 12 fichiers » (nombre mis en forme, mot accordé). */
@@ -127,9 +130,9 @@ export function niceMax(v: number): number {
   while (v / unit >= 1000) unit *= 1024;
   const x = v / unit;
   const p = Math.pow(10, Math.floor(Math.log10(x)));
-  // multiples dont la moitié reste ronde (graduations 0, ½, max)
+  // multiples dont le quart reste rond (graduations 0, ¼, ½, ¾, max)
   // (au-delà de 1000 dans l'unité, l'affichage passe à l'unité suivante : 1 Mio plutôt que 1000 Kio)
-  for (const m of [1, 2, 4, 5, 6, 8, 10]) if (m * p >= x) return m * p >= 1000 ? unit * 1024 : m * p * unit;
+  for (const m of [1, 1.2, 1.6, 2, 2.4, 3.2, 4, 5, 6, 8, 10]) if (m * p >= x) return m * p >= 1000 ? unit * 1024 : m * p * unit;
   return unit * 1024;
 }
 

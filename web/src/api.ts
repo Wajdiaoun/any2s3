@@ -79,7 +79,7 @@ export interface RunSummary {
   started_at?: string; finished_at?: string; files_done?: number; files_skipped?: number; files_failed?: number;
   bytes_sent?: number; bytes_resumed?: number; avg_bps?: number; avg_files_per_sec?: number; peak_bps?: number;
   scan_seconds?: number; copy_seconds?: number; scan?: { files: number; bytes: number; dirs: number } | null;
-  history?: HistoryPoint[]; phases?: PhaseSpan[]; has_log?: boolean; outages?: Outage[]; quick_resume?: boolean;
+  bottleneck?: Bottleneck | null; history?: HistoryPoint[]; phases?: PhaseSpan[]; has_log?: boolean; outages?: Outage[]; quick_resume?: boolean;
 }
 
 export interface JobState {
@@ -120,6 +120,7 @@ export interface JobState {
   phases?: PhaseSpan[];
   outage?: OutageLive | null;
   outages?: Outage[];
+  bottleneck?: Bottleneck | null;
   quick_resume?: boolean;
   resilience?: Resilience;
   interrupted_by_restart?: number | null;
@@ -127,6 +128,37 @@ export interface JobState {
   result?: RunSummary;
   last_run?: string;
 }
+
+/** Où passe le temps des fils de copie, et ce qui limite la copie. */
+export interface Bottleneck {
+  cause: "read" | "send" | "throttle" | "memory" | "control" | "balanced"; seconds: number;
+  shares: { read: number; send: number; throttle: number; memory: number; control: number };
+}
+
+export interface ActivityTotals { bytes: number; files: number; skipped: number; busy_seconds: number; avg_bps: number | null; peak_bps: number }
+export interface PastRun {
+  job: string; run_id: string; started: number; finished: number; status: string; files_done: number; files_skipped: number; files_failed: number;
+  bytes_sent: number; copy_seconds: number; avg_bps: number; outages: number; error: string | null;
+}
+export interface Overview {
+  period: string; edges: number[]; now: number; since: number | null;
+  jobs: { name: string; bytes: number[]; files: number[]; total_bytes: number; total_files: number }[];
+  totals: ActivityTotals; previous: ActivityTotals | null; recent: PastRun[];
+  runs: { count: number; completed: number; failed: number; interrupted: number; outages: number; outage_seconds: number };
+}
+export interface SystemView {
+  cpus: number | null; mem_total: number | null; load: number | null; disk: { total: number; free: number } | null; interfaces: string[];
+  points: { t: number; cpu: number; iowait: number; app_cpu: number; mem: number; app_mem: number; rx: number; tx: number }[];
+}
+export interface Part { files: number; bytes: number; copied_files: number; copied_bytes: number; failed_files: number; failed_bytes: number }
+export interface Ranking { items: (Part & { name: string | null })[]; count: number; other: Part | null }
+export interface Insights {
+  total: Part; dirs: Ranking; types: Ranking; years: (Part & { year: number })[]; computed_at: number; seconds: number;
+  sizes: (Part & { low: number; high: number | null; avg_seconds: number | null; rate: number | null })[];
+  failures: { code: string | null; files: number; bytes: number; example_id: number; message: string | null; diagnosis: Diagnosis | null }[];
+  slowest: { id: number; path: string; size: number; seconds: number }[];
+}
+export interface InsightsView { data: Insights | null; computing: boolean; error: string | null }
 
 export interface ProfileSummary {
   name: string;

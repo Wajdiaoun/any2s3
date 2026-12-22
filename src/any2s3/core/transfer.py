@@ -137,6 +137,7 @@ class Stats:
         self.last_event = time.time()        # dernière activité (preuve de vie affichée)
         # où passe le temps des fils de copie (secondes cumulées) : lecture de la source, envoi au S3,
         # attente de la limite de débit, attente de mémoire, requêtes S3 de contrôle
+        self._timing: dict[int, tuple] = {}   # mesures en cours : une longue part compte tout de suite
         self.io = {"read": 0.0, "send": 0.0, "throttle": 0.0, "memory": 0.0, "control": 0.0}
 
     def spent(self, kind: str, seconds: float) -> None:
@@ -146,22 +147,45 @@ class Stats:
     @contextmanager
     def timed(self, kind: str):
         t0 = time.monotonic()
+        key = -threading.get_ident()          # un fil ne mesure qu'une chose à la fois
+        with self._lock:
+            self._timing[key] = (kind, t0, None)
         try:
             yield
         finally:
-            self.spent(kind, time.monotonic() - t0)
+            with self._lock:
+                self._timing.pop(key, None)
+                self.io[kind] += time.monotonic() - t0
 
-    def sending(self, body, t0: float) -> None:
+    @staticmethod
+    def _split(io: dict, body, total: float) -> None:
         """Temps d'un envoi : l'attente de la limite de débit et la lecture en flux sont comptées à part."""
-        total = time.monotonic() - t0
+        io["throttle"] += body.waited
+        io["read"] += body.read_seconds
+        io["send"] += max(0.0, total - body.waited - body.read_seconds)
+
+    @contextmanager
+    def sending(self, body):
+        t0 = time.monotonic()
         with self._lock:
-            self.io["throttle"] += body.waited
-            self.io["read"] += body.read_seconds
-            self.io["send"] += max(0.0, total - body.waited - body.read_seconds)
+            self._timing[id(body)] = ("send", t0, body)
+        try:
+            yield body
+        finally:
+            with self._lock:
+                self._timing.pop(id(body), None)
+                self._split(self.io, body, time.monotonic() - t0)
 
     def io_view(self) -> dict:
+        now = time.monotonic()
         with self._lock:
-            return {k: round(v, 3) for k, v in self.io.items()}
+            io = dict(self.io)
+            for kind, t0, body in self._timing.values():
+                if body is not None:
+                    self._split(io, body, now - t0)
+                else:
+                    io[kind] += now - t0
+        return {k: round(v, 3) for k, v in io.items()}
 
     @property
     def active(self) -> dict[int, str]:
@@ -562,12 +586,11 @@ class Uploader:
 
             def send():
                 body = ThrottledReader(self.limiter, data=data, on_read=lambda n: self.stats.sent(row.id, n))
-                ts = time.monotonic()
                 try:
-                    return self.s3.put_object(Bucket=self.bucket, Key=row.key, Body=body, ContentLength=row.size,
-                                              ContentMD5=_md5_b64(md5), Metadata=meta, **self._extra(h))
+                    with self.stats.sending(body):
+                        return self.s3.put_object(Bucket=self.bucket, Key=row.key, Body=body, ContentLength=row.size,
+                                                  ContentMD5=_md5_b64(md5), Metadata=meta, **self._extra(h))
                 finally:
-                    self.stats.sending(body, ts)
                     body.close()
 
             resp = self._call(f"PUT {row.key}", send)
@@ -721,13 +744,12 @@ class Uploader:
                     else:
                         body = ThrottledReader(self.limiter, reader=h, offset=offset, length=length,
                                                on_read=on_sent)
-                    ts = time.monotonic()
                     try:
-                        return self.s3.upload_part(Bucket=self.bucket, Key=row.key, UploadId=upload.upload_id,
-                                                   PartNumber=n, Body=body, ContentLength=length,
-                                                   ContentMD5=_md5_b64(md5))
+                        with self.stats.sending(body):
+                            return self.s3.upload_part(Bucket=self.bucket, Key=row.key, UploadId=upload.upload_id,
+                                                       PartNumber=n, Body=body, ContentLength=length,
+                                                       ContentMD5=_md5_b64(md5))
                     finally:
-                        self.stats.sending(body, ts)
                         body.close()
 
                 resp = self._call(f"PART {n}/{n_parts} {row.key}", send)
