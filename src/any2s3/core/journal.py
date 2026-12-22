@@ -9,11 +9,12 @@ from __future__ import annotations
 import sqlite3
 import threading
 import time
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator
+from typing import Callable, Iterator
 
-SCHEMA_VERSION = 3   # 2 : heures de début et de fin de copie ; 3 : historique des incidents par fichier
+SCHEMA_VERSION = 4   # 2 : heures de début et de fin de copie ; 3 : historique des incidents ; 4 : totaux et index de tri
 
 # Statuts d'un fichier
 PENDING = "pending"          # à copier
@@ -79,6 +80,28 @@ CREATE TABLE IF NOT EXISTS parts (
 );
 """
 
+SMALL = 200_000   # jusque-là, la conversion d'un ancien suivi prend moins d'une seconde : faite à l'ouverture
+
+# Totaux par statut, exacts quelle que soit la façon dont une ligne change (même avec une version antérieure).
+_TOTALS = [
+    "CREATE TABLE IF NOT EXISTS totals (status TEXT PRIMARY KEY, files INTEGER NOT NULL, bytes INTEGER NOT NULL) WITHOUT ROWID",
+    "DELETE FROM totals",
+    "INSERT INTO totals SELECT status, COUNT(*), COALESCE(SUM(size),0) FROM files GROUP BY status",
+    """CREATE TRIGGER IF NOT EXISTS totals_ins AFTER INSERT ON files BEGIN
+         INSERT INTO totals VALUES(NEW.status, 1, NEW.size)
+           ON CONFLICT(status) DO UPDATE SET files=files+1, bytes=bytes+excluded.bytes;
+       END""",
+    """CREATE TRIGGER IF NOT EXISTS totals_del AFTER DELETE ON files BEGIN
+         UPDATE totals SET files=files-1, bytes=bytes-OLD.size WHERE status=OLD.status;
+       END""",
+    """CREATE TRIGGER IF NOT EXISTS totals_upd AFTER UPDATE OF status, size ON files
+         WHEN OLD.status<>NEW.status OR OLD.size<>NEW.size BEGIN
+         UPDATE totals SET files=files-1, bytes=bytes-OLD.size WHERE status=OLD.status;
+         INSERT INTO totals VALUES(NEW.status, 1, NEW.size)
+           ON CONFLICT(status) DO UPDATE SET files=files+1, bytes=bytes+excluded.bytes;
+       END""",
+]
+
 
 @dataclass
 class FileRow:
@@ -120,6 +143,7 @@ class Journal:
             self._db = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, check_same_thread=False,
                                        isolation_level=None, timeout=60)
             self.has_times = self._has_times()
+            self.features = self._features()
             return
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._db = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None, timeout=60)
@@ -150,9 +174,64 @@ class Journal:
         if not self._has_times():
             self._db.execute("ALTER TABLE files ADD COLUMN started REAL")
             self._db.execute("ALTER TABLE files ADD COLUMN finished REAL")
-        self._db.execute("CREATE INDEX IF NOT EXISTS files_finished ON files(finished)")
-        self.set_meta("schema_version", str(SCHEMA_VERSION))
         self.has_times = True
+        if not self.get_meta("journal_id"):   # relie l'index de recherche à ce suivi-là
+            self.set_meta("journal_id", uuid.uuid4().hex)
+        self.set_meta("schema_version", str(SCHEMA_VERSION))
+        self.features = self._features()
+        if self.needs_upgrade and self.max_id() <= SMALL:
+            self.upgrade()
+
+    # --- conversion des suivis d'avant la 0.12 --------------------------------
+    def _features(self) -> set[str]:
+        """Totaux et index présents dans ce suivi."""
+        try:
+            names = {r[0] for r in self._db.execute("SELECT name FROM sqlite_master WHERE type IN ('table','index')")}
+        except sqlite3.Error:
+            return set()
+        return names & {"totals", "files_recent", "files_size"}
+
+    @property
+    def needs_upgrade(self) -> bool:
+        return len(self.features) < 3
+
+    def upgrade_bytes(self) -> int:
+        """Place à prévoir sur le disque pour la conversion (index et journal d'écriture)."""
+        return self.max_id() * 120
+
+    def upgrade(self, should_stop: Callable[[], bool] | None = None) -> bool:
+        """Ajoute les totaux et les index de tri. Étape par étape : interrompue, elle reprend où elle en
+        était. Sur des dizaines de millions de fichiers elle dure plusieurs minutes, une seule fois."""
+        steps = []
+        if "totals" not in self.features:
+            steps.append(_TOTALS)
+        if "files_recent" not in self.features:
+            steps.append(["CREATE INDEX IF NOT EXISTS files_recent ON files(status, finished)"])
+        if "files_size" not in self.features:
+            steps.append(["CREATE INDEX IF NOT EXISTS files_size ON files(size)"])
+        steps.append(["DROP INDEX IF EXISTS files_finished"])   # remplacé par files_recent
+        with self._lock:
+            if should_stop:
+                self._db.set_progress_handler(lambda: int(should_stop()), 100_000)
+            try:
+                for sql in steps:
+                    self._db.execute("BEGIN IMMEDIATE")
+                    try:
+                        for q in sql:
+                            self._db.execute(q)
+                        self._db.execute("COMMIT")
+                    except BaseException:
+                        if self._db.in_transaction:
+                            self._db.execute("ROLLBACK")
+                        raise
+                    self.features = self._features()
+            except sqlite3.OperationalError as exc:
+                if "interrupt" not in str(exc):
+                    raise
+                return False
+            finally:
+                self._db.set_progress_handler(None, 0)
+        return True
 
     def close(self) -> None:
         with self._lock:
@@ -242,6 +321,10 @@ class Journal:
                         new_status, new_error = PENDING, None
                     else:  # inchangé : on garde l'état (done, skipped, failed, in_progress...)
                         new_status, new_error = old_status, old_error
+                    if not changed and new_status == old_status and new_error == old_error:
+                        cur.execute("UPDATE files SET mode=?, uid=?, gid=?, scan_id=?, updated=? WHERE id=?",
+                                    (mode, uid, gid, scan_id, now, fid))   # aucun index à réécrire
+                        continue
                     cur.execute(
                         "UPDATE files SET size=?, mtime_ns=?, mode=?, uid=?, gid=?, key=?, status=?, error=?,"
                         " sha256=CASE WHEN ? THEN NULL ELSE sha256 END, scan_id=?, updated=? WHERE id=?",
@@ -325,8 +408,11 @@ class Journal:
                                     (PENDING, FAILED)).rowcount
 
     def counts(self) -> dict[str, tuple[int, int]]:
-        """statut -> (nombre de fichiers, octets)."""
+        """statut -> (nombre de fichiers, octets). Immédiat : totaux tenus à jour par la base elle-même
+        (déclencheurs) ; un suivi d'avant la 0.12, pas encore converti, est recompté."""
         with self._lock:
+            if "totals" in self.features:
+                return {s: (n, b) for s, n, b in self._db.execute("SELECT status, files, bytes FROM totals WHERE files>0")}
             rows = self._db.execute("SELECT status, COUNT(*), COALESCE(SUM(size),0) FROM files GROUP BY status").fetchall()
         return {s: (n, b) for s, n, b in rows}
 
@@ -337,50 +423,32 @@ class Journal:
         with self._lock:
             return [FileRow(*r) for r in self._db.execute(q, (FAILED,)).fetchall()]
 
-    def iter_files(self, statuses: tuple[str, ...] | None = None) -> Iterator[FileRow]:
-        q = f"SELECT {_FILE_COLS} FROM files"
-        params: tuple = ()
-        if statuses:
-            q += f" WHERE status IN ({','.join('?' * len(statuses))})"
-            params = statuses
-        q += " ORDER BY id"
+    def iter_files(self, statuses: tuple[str, ...] | None = None, batch: int = 10000) -> Iterator[FileRow]:
+        """Tous les fichiers de ces statuts, dans l'ordre du suivi, par lots (mémoire constante)."""
+        cond = f"status IN ({','.join('?' * len(statuses))}) AND " if statuses else ""
+        last = 0
+        while True:
+            with self._lock:
+                rows = self._db.execute(f"SELECT {_FILE_COLS} FROM files WHERE {cond}id>? ORDER BY id LIMIT ?",
+                                        (*(statuses or ()), last, batch)).fetchall()
+            if not rows:
+                return
+            for r in rows:
+                yield FileRow(*r)
+            last = rows[-1][0]
+
+    def max_id(self) -> int:
         with self._lock:
-            rows = self._db.execute(q, params).fetchall()
-        for r in rows:
-            yield FileRow(*r)
+            return self._db.execute("SELECT MAX(id) FROM files").fetchone()[0] or 0
 
     def list_files(self, statuses: tuple[str, ...] | None = None, *, search: str = "", order: str = "recent",
                    limit: int = 100, offset: int = 0) -> list[dict]:
-        """Fichiers pour l'interface : filtre par statut et par texte, tri, pagination.
+        """Fichiers filtrés et triés, sans limite de temps (voir filesearch pour l'interface)."""
+        from . import filesearch as fs
 
-        order : recent (dernières copies d'abord), path, size (plus gros d'abord).
-        """
-        times = "started, finished" if self.has_times else "NULL, NULL"
-        q = f"SELECT id, relpath, size, mtime_ns, key, status, sha256, attempts, error, {times} FROM files"
-        where, params = [], []
-        if statuses:
-            where.append(f"status IN ({','.join('?' * len(statuses))})")
-            params += list(statuses)
-        if search:
-            esc = search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-            where.append("CAST(relpath AS TEXT) LIKE ? ESCAPE '\\'")
-            params.append(f"%{esc}%")
-        if where:
-            q += " WHERE " + " AND ".join(where)
-        if order == "recent" and self.has_times:
-            q += " ORDER BY finished IS NULL, finished DESC, id DESC"
-        elif order == "size":
-            q += " ORDER BY size DESC, id"
-        elif order == "path":
-            q += " ORDER BY relpath"
-        else:
-            q += " ORDER BY id"
-        q += " LIMIT ? OFFSET ?"
-        params += [int(limit), int(offset)]
-        with self._lock:
-            rows = self._db.execute(q, params).fetchall()
-        return [{"id": r[0], "relpath": r[1], "size": r[2], "mtime_ns": r[3], "key": r[4], "status": r[5],
-                 "sha256": r[6], "attempts": r[7], "error": r[8], "started": r[9], "finished": r[10]} for r in rows]
+        res = fs.search(self, fs.Query(statuses=statuses, text=search, order=order, limit=int(limit) + int(offset)),
+                        budget=None)
+        return res.rows[int(offset):]
 
     # --- multipart ----------------------------------------------------------
     def get_upload(self, fid: int) -> UploadRow | None:

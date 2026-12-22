@@ -118,16 +118,18 @@ Test: [`test_full_journey`](../tests/e2e/test_ui.py)
 
 ## 5. Copy time of every file
 
-**Goal:** Find a file and know when it was copied.
+**Goal:** Find a file, even among millions, and know when it was copied.
 
 **Steps**
 
 1. "Files" tab
 2. Search for "f1"
+3. Paste a full path, then limit to a directory
 
 **Checked automatically**
 
 - 11 files found (f1, f10 to f19), and only those
+- One file for the full path, 30 for the directory
 - Size, dates, duration, rate and status of each one
 
 Test: [`test_full_journey`](../tests/e2e/test_ui.py)
@@ -493,6 +495,8 @@ A selection of the engine and API tests. RPM installation, the upgrade from nfs2
 | S3 behind a proxy with authentication | [`test_http_proxy_with_auth_and_no_proxy`](../tests/integration/test_copy.py) |
 | Hung NFS mount: the tool does not hang with it | [`test_stuck_mount_never_blocks`](../tests/integration/test_reprise.py) |
 | Rate limit respected | [`test_rate_limit_is_respected`](../tests/integration/test_copy.py) |
+| Search index: built in the background, new files found even before they are indexed | [`test_background_conversion_and_index`](../tests/integration/test_recherche.py) |
+| Log lines deleted by the size limit: announced | [`test_erased_log_lines_are_announced_and_search_comes_in_steps`](../tests/integration/test_recherche.py) |
 | Roles and request protection of the web interface | [`test_auth_roles_and_csrf`](../tests/integration/test_web.py) |
 
 ## Run the tests yourself

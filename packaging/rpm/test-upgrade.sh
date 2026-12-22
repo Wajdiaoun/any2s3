@@ -331,6 +331,29 @@ sleep 3
 curl -sf -b /tmp/cj "$API/api/system" | json 'len(d["points"]) > 0 and d["mem_total"] > 0 and d["disk"]["free"] > 0' | grep -x True >/dev/null \
     || fail "ressources du serveur"
 
+step "recherche de fichiers : suivi de la 0.6 converti, index utilisable avec le SQLite de RHEL 9"
+curl -sf -b /tmp/cj "$API/api/jobs/droits/files/search?q=t" | json 'd["partial"], d["index"]["state"], len(d["rows"]) > 0' | tee /dev/stderr \
+    | grep -F "(False, 'small', True)" >/dev/null || fail "recherche de fichiers"
+cat > /tmp/index.py <<'PY'
+import sys
+sys.path.insert(0, "/opt/any2s3/lib")
+from pathlib import Path
+from any2s3.core import filesearch as fs, journal as J, searchindex as si
+assert si.supported(), "SQLite sans FTS5 trigram"
+old = [str(p) for p in Path("/var/lib/any2s3/jobs").glob("*/journal.db") if J.Journal(p, readonly=True).needs_upgrade]
+assert not old, f"suivis non convertis : {old}"
+Path("/tmp/idx").mkdir()
+j = J.Journal(Path("/tmp/idx/journal.db"))
+for a in range(0, 120000, 1000):
+    j.upsert_scanned(1, [(f"d{i % 90}/Fiche-{i:06d}.pdf".encode(), i, 1, 0o644, 0, 0, "k", "pending", None) for i in range(a, a + 1000)])
+fs.QUICK = fs.SECOND = None
+assert si.build(j.path) == "ready"
+r = fs.search(j, fs.Query(text="fiche-04567"))
+assert r.found == 10 and not r.partial, r
+print("index de recherche : ok, SQLite", J.sqlite3.sqlite_version)
+PY
+runuser -u any2s3 -- python3.11 -s /tmp/index.py || fail "index de recherche"
+
 step "mise à jour any2s3 → any2s3 (réinstallation du même paquet) : rien ne bouge"
 dnf reinstall -y -q "$NEW_RPM"
 systemctl is-active any2s3

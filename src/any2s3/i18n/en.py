@@ -1028,4 +1028,13 @@ EN = {
         'activity history not imported: %s',
     "historique d'activité : %d lancement(s) repris des versions précédentes":
         'activity history: %d run(s) imported from previous versions',
+    'conversion du suivi (une seule fois)': 'converting the tracking database (one time only)',
+    'suivi de %s non converti : pas assez de place sur le disque': 'tracking of %s not converted: not enough disk space',
+    'index de recherche reconstruit : il ne correspond plus au suivi (%s)': 'search index rebuilt: it no longer matches the tracking database (%s)',
+    'date non reconnue : {v}': 'unrecognized date: {v}',
+    'le suivi de cette tâche est en cours de conversion : réessayer dans quelques minutes': 'the tracking database of this task is being converted: try again in a few minutes',
+    'entretien du suivi de %s : %s': 'tracking maintenance of %s: %s',
+    'index de recherche de %s : construction pour %d fichiers': 'search index of %s: building for %d files',
+    'index de recherche de %s non construit : pas assez de place sur le disque': 'search index of %s not built: not enough disk space',
+    'suivi de %s converti pour la recherche rapide en %.0f s': 'tracking of %s converted for fast search in %.0f s',
 }

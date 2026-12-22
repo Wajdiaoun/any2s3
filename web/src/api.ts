@@ -207,6 +207,9 @@ export interface FileRow {
   rate: number | null; sha256: string | null;
 }
 
+export interface IndexInfo { state: "ready" | "building" | "waiting" | "small" | "off" | "unsupported" | "disk"; percent: number; files: number; size: number; converting: boolean }
+export interface FileSearch { rows: FileRow[]; more: boolean; partial: boolean; found: number | null; index: IndexInfo }
+
 export interface FileEvent { at: number; run: string | null; kind: string; code: string | null; step: string | null; message: string }
 export interface Diagnosis { title: string; advice: string }
 export interface FileDetail {
@@ -224,14 +227,15 @@ export interface FileCheck {
 }
 export interface LogSearch {
   lines: { run: string; t: string; level: string; thread: string; msg: string }[];
-  truncated: boolean; runs_searched: number; runs: string[];
+  truncated: boolean; runs_searched: number; runs: string[]; next: string | null; erased: ErasedLogs[];
 }
 
 export interface ProbeStep { id: string; label: string; status: "pending" | "running" | "ok" | "warn" | "fail" | "skip"; detail: string; hint: string; ms: number | null }
 export interface ProbeState { id: string; profile: string; steps: ProbeStep[]; done: boolean; ok: boolean; failures: number; warnings: number; current: string | null; elapsed: number }
 
 export interface LogLine { t: string; level: string; thread: string; msg: string }
-export interface LogResult { run: string | null; runs: string[]; lines: LogLine[]; truncated: boolean }
+export interface ErasedLogs { run: string; files: number; before: string }
+export interface LogResult { run: string | null; runs: string[]; lines: LogLine[]; truncated: boolean; erased: ErasedLogs | null }
 
 export interface TargetInfo {
   code: "target_changed"; message: string; changed: string[];

@@ -144,7 +144,18 @@ def test_full_journey(live_server, s3):
         pw.expect(page.get_by_role("row", name="video.bin")).to_contain_text("copié")
         page.get_by_label("Rechercher dans les chemins").fill("f1")
         pw.expect(page.locator("table.t tbody tr")).to_have_count(11)   # f1, f10..f19
+        pw.expect(page.get_by_text("11 fichiers trouvés")).to_be_visible()
         shot(page, "03b-fichiers")
+        # chemin complet collé, répertoire, période, puis tout effacer
+        page.get_by_label("Rechercher dans les chemins").fill(str(src / "docs" / "f12.txt"))
+        pw.expect(page.locator("table.t tbody tr")).to_have_count(1)
+        page.get_by_label("Rechercher dans les chemins").fill("")
+        page.get_by_label("Limiter à un répertoire").fill("docs/")
+        pw.expect(page.get_by_text("30 fichiers trouvés")).to_be_visible()
+        page.get_by_label("Copié à partir du").fill("2099-01-01T00:00")
+        pw.expect(page.get_by_text("Aucun fichier pour ce filtre.")).to_be_visible()
+        page.get_by_role("button", name="Effacer les filtres").click()
+        pw.expect(page.locator("table.t tbody tr")).to_have_count(31)
         # journal d'activité : une ligne par fichier (niveau « Détaillé »)
         page.get_by_role("tab", name="Journal d'activité").click()
         pw.expect(page.locator(".logview")).to_contain_text("copié : video.bin")

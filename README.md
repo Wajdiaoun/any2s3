@@ -32,7 +32,7 @@ File size: the part size grows automatically to stay under 10,000 parts (about 5
 One self-contained RPM: all Python dependencies are bundled, no internet access is needed.
 
 ```bash
-sudo dnf install ./any2s3-0.11.1-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
+sudo dnf install ./any2s3-0.12.0-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
 sudo any2s3 user add admin --role admin            # web interface account
 sudo systemctl enable --now any2s3                 # web interface on http://127.0.0.1:8080
 ```
@@ -122,6 +122,21 @@ The source is watched during the scan and the copy (in a separate thread with a 
 The tracking of each task keeps, for each file, its state, its copy time and the **history of its incidents** (failures with their system code, retries, re-queuing during an outage, read tests). Only incidents are recorded: this history stays small on millions of files and is never removed by log rotation.
 
 In the task, **Files** tab: filter "Failed", search a name, then click the file to open its **sheet**: what the scan saw (size, date, owner, permissions), the S3 key, the SHA-256, the incident history (date, run, stage, code such as `EACCES`, `EIO`, `ESTALE`, `AccessDenied`), an **explanation** of the last error with the command to run (for a denied read: `setfacl -m u:any2s3:r <file>`), **Test reading** (re-reads the file right away with the service account, naming the parent directory that blocks), and **Retry this file**.
+
+### With millions of files
+
+The **Files** page searches all the files of the task: name, part of the path or full path pasted as is, with a directory, a status and a copy period. Measured on a tracking database of 50 million files (2 CPUs, 7 GiB of memory, virtual machine disk):
+
+| Action | 0.11 | 0.12 |
+|---|---|---|
+| Open the Files page | 71 s | 2 ms |
+| Counters of the live view | 18.6 s | under 1 ms |
+| Search for a file name | 20 s | 0.2 to 1.3 s (up to 6 s the first time, empty disk cache) |
+
+- **Search index**: built in the background after the scan, from 100,000 files up (about 10 min and 2.8 GiB for 50 million). Search works in the meantime, more slowly. It is not built when disk space is short. To do without it: `tracking: {search_index: false}` in the profile, or section 5 of the form.
+- **Tracking database**: about 0.45 GiB per million files, in addition to the index.
+- **Upgrading from an earlier version**: tracking databases are converted in the background, nothing is copied again (2 min for 50 million files).
+- A search that takes more than 10 s stops and says so; the CSV export is always complete.
 
 ## Logs of large copies
 

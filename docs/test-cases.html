@@ -73,11 +73,11 @@
 <h3>Checked automatically</h3><ul><li>Status &quot;Completed&quot;, no failure</li><li>The bucket holds exactly 31 objects</li></ul></div></div>
 <p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
 <figure><a href="images/tests/copie-fr.png"><img src="images/tests/copie-fr.png" alt="Full copy of a directory to S3" width="1440" height="1471" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
-<section class="case" id="fichiers"><h2>5. Copy time of every file</h2><p>Find a file and know when it was copied.</p><div class="cols"><div>
-<h3>Steps</h3><ol><li>&quot;Files&quot; tab</li><li>Search for &quot;f1&quot;</li></ol></div><div>
-<h3>Checked automatically</h3><ul><li>11 files found (f1, f10 to f19), and only those</li><li>Size, dates, duration, rate and status of each one</li></ul></div></div>
+<section class="case" id="fichiers"><h2>5. Copy time of every file</h2><p>Find a file, even among millions, and know when it was copied.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>&quot;Files&quot; tab</li><li>Search for &quot;f1&quot;</li><li>Paste a full path, then limit to a directory</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>11 files found (f1, f10 to f19), and only those</li><li>One file for the full path, 30 for the directory</li><li>Size, dates, duration, rate and status of each one</li></ul></div></div>
 <p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
-<figure><a href="images/tests/fichiers-fr.png"><img src="images/tests/fichiers-fr.png" alt="Copy time of every file" width="1440" height="975" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<figure><a href="images/tests/fichiers-fr.png"><img src="images/tests/fichiers-fr.png" alt="Copy time of every file" width="1440" height="1055" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
 <section class="case" id="en-cours"><h2>6. Live view of a rate-limited copy</h2><p>See what happens during the copy: step, rate, files in progress, estimated end.</p><div class="cols"><div>
 <h3>Steps</h3><ol><li>Limit the rate to 1 MiB/s</li><li>Start the copy</li></ol></div><div>
 <h3>Checked automatically</h3><ul><li>Status &quot;Throttled&quot;, step &quot;Copy&quot;</li><li>The file being sent and the current rate are shown</li></ul></div></div>
@@ -107,7 +107,7 @@
 <h3>Steps</h3><ol><li>Choose &quot;S3 storage&quot; as the source</li><li>Test, then start</li></ol></div><div>
 <h3>Checked automatically</h3><ul><li>21 objects copied</li><li>Content type and original date kept</li></ul></div></div>
 <p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_s3_source_from_ui</code></a></p>
-<figure><a href="images/tests/s3-s3-fr.png"><img src="images/tests/s3-s3-fr.png" alt="Copy from one S3 bucket to another" width="1440" height="1475" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<figure><a href="images/tests/s3-s3-fr.png"><img src="images/tests/s3-s3-fr.png" alt="Copy from one S3 bucket to another" width="1440" height="1539" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
 <section class="case" id="fiche"><h2>12. Unreadable file: cause and fix</h2><p>Understand why a file was not copied.</p><div class="cols"><div>
 <h3>Steps</h3><ol><li>Copy a directory where one file cannot be read</li><li>Open the file sheet</li><li>Click &quot;Test reading&quot;</li></ol></div><div>
 <h3>Checked automatically</h3><ul><li>Explanation &quot;Read denied to the service account&quot;, with the command to run</li><li>The test shows the failing step: opening the file</li></ul></div></div>
@@ -169,6 +169,8 @@
 <tr><td>S3 behind a proxy with authentication</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_http_proxy_with_auth_and_no_proxy</code></a></td></tr>
 <tr><td>Hung NFS mount: the tool does not hang with it</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_reprise.py"><code>test_stuck_mount_never_blocks</code></a></td></tr>
 <tr><td>Rate limit respected</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_rate_limit_is_respected</code></a></td></tr>
+<tr><td>Search index: built in the background, new files found even before they are indexed</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_recherche.py"><code>test_background_conversion_and_index</code></a></td></tr>
+<tr><td>Log lines deleted by the size limit: announced</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_recherche.py"><code>test_erased_log_lines_are_announced_and_search_comes_in_steps</code></a></td></tr>
 <tr><td>Roles and request protection of the web interface</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_web.py"><code>test_auth_roles_and_csrf</code></a></td></tr>
 </tbody></table></div><h2>Run the tests yourself</h2><pre><code>pip install -e &quot;.[web,test]&quot;
 (cd web &amp;&amp; npm ci &amp;&amp; npm run build)

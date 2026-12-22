@@ -22,6 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
 from .. import __version__
+from ..core import filesearch
 from ..core.engine import JobLocked, TargetMismatch
 from ..core.probe import Probe
 from ..core.s3client import make_client
@@ -33,6 +34,7 @@ from .jobs import JobManager
 from .overview import overview
 from .store import ROLES, ProfileStore, ServerConfig, ServerDB, User
 from .system import SystemMonitor
+from .tracking import TrackingKeeper
 
 log = logging.getLogger(__name__)
 
@@ -102,6 +104,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     profiles = ProfileStore(state / "profiles")
     jobs = JobManager(state, secrets_store, client_factory=client_factory)
     system = SystemMonitor(state)
+    keeper = TrackingKeeper(jobs, profiles)
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -109,7 +112,9 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         system.start()
         if cfg.resume_on_start:
             jobs.resume_interrupted(profiles)
+        keeper.start()
         yield
+        keeper.stop()
         system.stop()
         jobs.stop_all()
         db.close()
@@ -117,6 +122,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     app = FastAPI(title="any2s3", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json",
                   redoc_url=None, lifespan=lifespan)
     app.state.db, app.state.jobs, app.state.profiles, app.state.cfg = db, jobs, profiles, cfg
+    app.state.keeper = keeper
 
     # ------------------------------------------------------------ langue des réponses
     # celle choisie par l'utilisateur connecté, sinon celle que demande le navigateur (Accept-Language)
@@ -445,11 +451,40 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         """Fichiers de la tâche avec heures de copie : statut(s) séparés par des virgules, recherche, tri."""
         return jobs.files(name, _statuses(status), min(limit, 1000), max(offset, 0), search=q[:200], order=order)
 
+    def _file_query(name: str, status: str, q: str, folder: str, since: str, until: str, **more) -> filesearch.Query:
+        p = get_profile(name)
+
+        def when(v: str, end: bool = False) -> float | None:
+            if not v:
+                return None
+            try:
+                t = datetime.fromisoformat(v)
+            except ValueError:
+                raise HTTPException(422, tr('date non reconnue : {v}', v=v)) from None
+            # « jusqu'à 14:30 » comprend toute la minute, « jusqu'au 22 » toute la journée
+            return t.timestamp() + (0 if not end else 86399.999 if len(v) == 10 else 59.999 if len(v) == 16 else 0.999)
+
+        return filesearch.Query(statuses=_statuses(status), text=jobs.relative_path(p, q.strip()[:500]),
+                                folder=jobs.relative_path(p, folder.strip()[:2000]).strip("/").encode("utf-8", "surrogateescape"),
+                                since=when(since), until=when(until, True), **more)
+
+    @app.get("/api/jobs/{name}/files/search")
+    def job_files_search(name: str, status: str = "", q: str = "", folder: str = "", since: str = "", until: str = "",
+                         order: Literal["recent", "path", "size", "id"] = "recent", limit: int = 100,
+                         after: int | None = None, user: User = Depends(viewer)):
+        """Recherche de fichiers : texte dans le chemin, répertoire, statuts, période de copie. `after` : id du
+        dernier fichier reçu, pour la page suivante. `partial` : arrêtée au bout du temps accordé."""
+        query = _file_query(name, status, q, folder, since, until, order=order, limit=max(1, min(limit, 1000)), after=after)
+        res = jobs.find_files(name, query)
+        return {"rows": res.rows, "more": res.more, "partial": res.partial, "found": res.found,
+                "index": keeper.info(name, get_profile(name).tracking.search_index)}
+
     @app.get("/api/jobs/{name}/files.csv")
-    def job_files_csv(name: str, status: str = "", q: str = "", user: User = Depends(viewer)):
-        get_profile(name)
+    def job_files_csv(name: str, status: str = "", q: str = "", folder: str = "", since: str = "", until: str = "",
+                      user: User = Depends(viewer)):
+        query = _file_query(name, status, q, folder, since, until)
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
-        return StreamingResponse(jobs.files_csv(name, _statuses(status), q[:200]), media_type="text/csv; charset=utf-8",
+        return StreamingResponse(jobs.files_csv(name, query), media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition": tr('attachment; filename="{name}-fichiers-{stamp}.csv"', name=name, stamp=stamp)})
 
     @app.get("/api/overview")
@@ -504,11 +539,13 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
 
     @app.get("/api/jobs/{name}/log/search")
     def job_log_search(name: str, q: str = "", level: Literal["", "debug", "info", "warning", "error"] = "",
-                       since: str = "", until: str = "", limit: int = 500, user: User = Depends(viewer)):
-        """Recherche dans tous les lancements gardés (fichiers compressés compris), plus récents d'abord."""
+                       since: str = "", until: str = "", limit: int = 500, step: bool = False, cursor: str = "",
+                       user: User = Depends(viewer)):
+        """Recherche dans tous les lancements gardés (fichiers compressés compris), plus récents d'abord.
+        `step` : réponse au bout d'une seconde environ, `next` est à redonner dans `cursor` pour la suite."""
         get_profile(name)
         return jobs.search_logs(name, search=q[:200], level=level, since=since[:19], until=until[:19],
-                                limit=max(1, min(limit, 5000)))
+                                limit=max(1, min(limit, 5000)), cursor=cursor[:80], budget=1.0 if step else None)
 
     @app.get("/api/jobs/{name}/log/search.txt")
     def job_log_search_export(name: str, q: str = "", level: Literal["", "debug", "info", "warning", "error"] = "",
@@ -531,7 +568,10 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         p = get_profile(name)
         if jobs.file_detail(p, file_id) is None:
             raise HTTPException(404, tr('fichier inconnu dans le suivi de cette tâche'))
-        res = jobs.check_file(p, file_id)
+        try:
+            res = jobs.check_file(p, file_id)
+        except JobLocked as exc:
+            raise HTTPException(409, str(exc)) from None
         db.audit(user.username, "file_check", name, {"file_id": file_id, "ok": res["ok"]})
         return res
 

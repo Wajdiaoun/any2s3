@@ -26,9 +26,50 @@ def _gzip_rotator(source: str, dest: str) -> None:
     os.remove(source)
 
 
+class _RunHandler(RotatingFileHandler):
+    """Note dans <id>.purge combien de fichiers ont été effacés, pour pouvoir le dire à l'écran."""
+
+    def doRollover(self) -> None:
+        last = Path(self.rotation_filename(f"{self.baseFilename}.{self.backupCount}")) if self.backupCount else None
+        if last is None or last.exists():
+            try:
+                mark = purge_file(Path(self.baseFilename))
+                mark.write_text(str(erased_files(mark) + 1))
+            except OSError:
+                pass
+        super().doRollover()
+
+
+def purge_file(log_path: Path) -> Path:
+    return log_path.with_name(log_path.name[:-len(".log")] + ".purge")
+
+
+def erased_files(mark: Path) -> int:
+    try:
+        return int(mark.read_text())
+    except (OSError, ValueError):
+        return 0
+
+
+STAMP = re.compile(r"^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(?:,\d+)?")
+
+
+def first_stamp(path: Path) -> str:
+    """Date de la première ligne datée d'un fichier de journal (« » si aucune)."""
+    try:
+        for n, line in enumerate(forward_lines(path)):
+            if m := STAMP.match(line):
+                return m.group(0)
+            if n >= 500:
+                break
+    except (OSError, EOFError):
+        pass
+    return ""
+
+
 def run_handler(path: Path, *, max_bytes: int, max_files: int, compress: bool = True) -> RotatingFileHandler:
     """Journal d'un lancement : <id>.log, puis <id>.log.1.gz, <id>.log.2.gz… (max_files fichiers en tout)."""
-    h = RotatingFileHandler(path, maxBytes=max_bytes, backupCount=max(0, max_files - 1), encoding="utf-8")
+    h = _RunHandler(path, maxBytes=max_bytes, backupCount=max(0, max_files - 1), encoding="utf-8")
     if compress:
         h.namer = lambda name: name + GZ
         h.rotator = _gzip_rotator

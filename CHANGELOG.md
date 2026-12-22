@@ -2,6 +2,24 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.12.0] - 2026-12-22
+
+Recherche et suivi rapides avec des dizaines de millions de fichiers. Mesures sur 50 millions de fichiers dans le README.
+
+### Ajouté
+- **Page Fichiers** : la recherche passe en premier ; filtres par répertoire et par période de copie ; un chemin complet peut être collé tel quel ; nombre de fichiers trouvés.
+- **Index de recherche** construit en arrière-plan (réglage `tracking.search_index`, activé par défaut), dans un fichier à part : la copie n'attend jamais. Il n'est pas construit si le disque manque de place.
+- **Journaux** : une recherche sur une période ne lit que les fichiers concernés, les résultats s'affichent au fur et à mesure, et les lignes effacées par la limite de taille sont signalées.
+- API : `GET /api/jobs/<tâche>/files/search`.
+
+### Modifié
+- Les compteurs (copiés, restants, échecs) sont tenus à jour au fil de la copie au lieu d'être recomptés à chaque actualisation.
+- La liste des fichiers s'ouvre et défile sans trier toute la liste. L'export CSV ne ralentit plus au fil des lignes.
+- Les suivis des versions antérieures sont convertis en arrière-plan, ou au lancement de la tâche. Rien n'est recopié.
+
+### Corrigé
+- Écriture du rapport : les fichiers exclus ou en échec sont lus par lots, sans charger toute la liste en mémoire.
+
 ## [0.11.1] - 2026-12-22
 
 ### Corrigé

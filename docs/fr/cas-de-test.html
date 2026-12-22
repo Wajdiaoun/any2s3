@@ -73,11 +73,11 @@
 <h3>Vérifié automatiquement</h3><ul><li>État « Terminée », aucun échec</li><li>Le bucket contient exactement 31 objets</li></ul></div></div>
 <p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
 <figure><a href="../images/tests/copie-fr.png"><img src="../images/tests/copie-fr.png" alt="Copie complète d&#x27;un répertoire vers S3" width="1440" height="1471" loading="lazy"></a></figure></section>
-<section class="case" id="fichiers"><h2>5. Heure de copie de chaque fichier</h2><p>Retrouver un fichier et savoir quand il a été copié.</p><div class="cols"><div>
-<h3>Étapes</h3><ol><li>Onglet « Fichiers »</li><li>Rechercher « f1 »</li></ol></div><div>
-<h3>Vérifié automatiquement</h3><ul><li>11 fichiers trouvés (f1, f10 à f19), et eux seuls</li><li>Taille, dates, durée, débit et statut de chacun</li></ul></div></div>
+<section class="case" id="fichiers"><h2>5. Heure de copie de chaque fichier</h2><p>Retrouver un fichier, même parmi des millions, et savoir quand il a été copié.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Onglet « Fichiers »</li><li>Rechercher « f1 »</li><li>Coller un chemin complet, puis limiter à un répertoire</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>11 fichiers trouvés (f1, f10 à f19), et eux seuls</li><li>Un seul fichier pour le chemin complet, 30 pour le répertoire</li><li>Taille, dates, durée, débit et statut de chacun</li></ul></div></div>
 <p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
-<figure><a href="../images/tests/fichiers-fr.png"><img src="../images/tests/fichiers-fr.png" alt="Heure de copie de chaque fichier" width="1440" height="975" loading="lazy"></a></figure></section>
+<figure><a href="../images/tests/fichiers-fr.png"><img src="../images/tests/fichiers-fr.png" alt="Heure de copie de chaque fichier" width="1440" height="1055" loading="lazy"></a></figure></section>
 <section class="case" id="en-cours"><h2>6. Suivi en direct d&#x27;une copie bridée</h2><p>Voir ce qui se passe pendant la copie : étape, débit, fichiers en cours, fin estimée.</p><div class="cols"><div>
 <h3>Étapes</h3><ol><li>Limiter le débit à 1 Mio/s</li><li>Lancer la copie</li></ol></div><div>
 <h3>Vérifié automatiquement</h3><ul><li>État « Bridée », étape « Copie »</li><li>Le fichier en cours d&#x27;envoi et le débit actuel sont affichés</li></ul></div></div>
@@ -107,7 +107,7 @@
 <h3>Étapes</h3><ol><li>Choisir « Stockage S3 » comme source</li><li>Tester, puis lancer</li></ol></div><div>
 <h3>Vérifié automatiquement</h3><ul><li>21 objets copiés</li><li>Type de contenu et date d&#x27;origine conservés</li></ul></div></div>
 <p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_s3_source_from_ui</code></a></p>
-<figure><a href="../images/tests/s3-s3-fr.png"><img src="../images/tests/s3-s3-fr.png" alt="Copie d&#x27;un bucket S3 vers un autre" width="1440" height="1475" loading="lazy"></a></figure></section>
+<figure><a href="../images/tests/s3-s3-fr.png"><img src="../images/tests/s3-s3-fr.png" alt="Copie d&#x27;un bucket S3 vers un autre" width="1440" height="1539" loading="lazy"></a></figure></section>
 <section class="case" id="fiche"><h2>12. Fichier illisible : la cause et la solution</h2><p>Comprendre pourquoi un fichier n&#x27;a pas été copié.</p><div class="cols"><div>
 <h3>Étapes</h3><ol><li>Copier un répertoire dont un fichier refuse la lecture</li><li>Ouvrir la fiche du fichier</li><li>Cliquer sur « Tester la lecture »</li></ol></div><div>
 <h3>Vérifié automatiquement</h3><ul><li>Explication « Lecture refusée au compte du service » et commande à lancer</li><li>Le test montre l&#x27;étape en échec : « Ouverture en lecture »</li></ul></div></div>
@@ -169,6 +169,8 @@
 <tr><td>S3 derrière un proxy avec authentification</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_http_proxy_with_auth_and_no_proxy</code></a></td></tr>
 <tr><td>Montage NFS figé : l'outil ne se bloque pas avec lui</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_reprise.py"><code>test_stuck_mount_never_blocks</code></a></td></tr>
 <tr><td>Limite de débit respectée</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_rate_limit_is_respected</code></a></td></tr>
+<tr><td>Index de recherche : construit en arrière-plan, nouveaux fichiers trouvés avant même d'être indexés</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_recherche.py"><code>test_background_conversion_and_index</code></a></td></tr>
+<tr><td>Lignes de journal effacées par la limite de taille : signalées</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_recherche.py"><code>test_erased_log_lines_are_announced_and_search_comes_in_steps</code></a></td></tr>
 <tr><td>Rôles et protection des requêtes de l'interface</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_web.py"><code>test_auth_roles_and_csrf</code></a></td></tr>
 </tbody></table></div><h2>Rejouer les tests</h2><pre><code>pip install -e &quot;.[web,test]&quot;
 (cd web &amp;&amp; npm ci &amp;&amp; npm run build)

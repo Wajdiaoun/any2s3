@@ -340,6 +340,14 @@ export default function ProfileEdit() {
                 </span>
               </span>
             </label>
+            <label className="check" style={{ alignItems: "flex-start" }}>
+              <input type="checkbox" checked={v("tracking.search_index") !== "false"} onChange={(e) => setP(setIn(p, "tracking.search_index", e.target.checked))} style={{ marginTop: 3 }} />
+              <span>{t("Index de recherche des fichiers")}
+                <span className="hint" style={{ display: "block", fontWeight: 400 }}>
+                  {t("Retrouve un fichier en un instant parmi des millions. Construit en arrière-plan après le scan, à partir de 100 000 fichiers ; compter 60 à 150 Mio de disque sur le serveur par million de fichiers. Décoché, l'index est effacé et la recherche est plus lente.")}
+                </span>
+              </span>
+            </label>
             <div className="grid-2">
               <div className="field"><label htmlFor="lv">{t("Niveau du journal d'activité")}</label>
                 <select id="lv" value={v("logs.level") || "normal"} onChange={set("logs.level")}>

@@ -122,7 +122,7 @@ function ChartTools({ name, title, svg, head, rows, children }: {
 }
 
 // ---------------------------------------------------------------- débit d'un lancement
-const PHASE_SHORT: Record<string, string> = { connect: t("connexion"), scan: t("scan"), prepare: t("préparation"), copy: t("copie"), finishing: t("fin") };
+const PHASE_SHORT: Record<string, string> = { upgrade: t("conversion"), connect: t("connexion"), scan: t("scan"), prepare: t("préparation"), copy: t("copie"), finishing: t("fin") };
 
 /** Statistiques d'une courbe, pondérées par la durée de chaque point (les points n'ont pas tous la même). */
 export function rateStats(points: HistoryPoint[]): { avg: number; median: number; low: number; max: number; bytes: number; seconds: number } {

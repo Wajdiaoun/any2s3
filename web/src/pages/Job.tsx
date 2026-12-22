@@ -1,6 +1,6 @@
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ChangeEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { api, ApiError, FileCheck, FileDetail, FileRow, JobState, LogResult, LogSearch, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
+import { api, ApiError, FileCheck, FileDetail, FileRow, FileSearch, JobState, LogResult, LogSearch, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
 import { can, useMe } from "../App";
 import { RunsCompare, ThroughputChart } from "../components/charts";
 import { BottleneckCard, InsightsTab } from "../components/insights";
@@ -218,7 +218,7 @@ const FLOW_LABEL: Record<string, string> = { connect: t("Connexion"), scan: t("S
 
 function Stepper({ st }: { st: JobState }) {
   const phases = st.phases || [];
-  const norm = (p: string) => (p === "prepare" ? "scan" : p === "finishing" ? "copy" : p === "init" ? "connect" : p);
+  const norm = (p: string) => (p === "prepare" ? "scan" : p === "finishing" ? "copy" : p === "init" || p === "upgrade" ? "connect" : p);
   const nowIdx = FLOW.indexOf(norm(st.phase || "init"));
   const spent = (key: string) => phases.filter((p) => norm(p.phase) === key).reduce((s, p) => s + ((p.end || Date.now() / 1000) - p.start), 0);
   return (
@@ -431,53 +431,83 @@ const FILTERS: [string, string][] = [
 
 function FilesTab({ name, running, op }: { name: string; running: boolean; op: boolean }) {
   const [status, setStatus] = useState("done,skipped");
-  const [q, setQ] = useState("");
-  const [query, setQuery] = useState("");
+  const [text, setText] = useState({ q: "", folder: "", since: "", until: "" });
+  const [f, setF] = useState(text);
   const [order, setOrder] = useState("recent");
   const [rows, setRows] = useState<FileRow[]>([]);
-  const [more, setMore] = useState(false);
+  const [res, setRes] = useState<Omit<FileSearch, "rows"> | null>(null);
   const [loading, setLoading] = useState(false);
+  const [problem, setProblem] = useState("");
   const [sheet, setSheet] = useState<number | null>(null);
   const PAGE = 100;
+  const turn = useRef(0);   // seule la dernière recherche demandée s'affiche
+  const put = (k: keyof typeof text) => (e: ChangeEvent<HTMLInputElement>) => setText((cur) => ({ ...cur, [k]: e.target.value }));
 
-  useEffect(() => { const t = window.setTimeout(() => setQuery(q.trim()), 300); return () => window.clearTimeout(t); }, [q]);
+  useEffect(() => {
+    const next = { ...text, q: text.q.trim(), folder: text.folder.trim() };
+    const timer = window.setTimeout(() => setF((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next)), 300);
+    return () => window.clearTimeout(timer);
+  }, [text]);
 
-  const load = async (offset: number) => {
+  const params = `status=${status === "all" ? "" : status}&q=${enc(f.q)}&folder=${enc(f.folder)}&since=${enc(f.since)}&until=${enc(f.until)}`;
+  const searching = !!(f.q || f.folder || f.since || f.until);
+  const load = async (after?: number) => {
+    const mine = ++turn.current;
     setLoading(true);
     try {
-      const r = await api.get<FileRow[]>(`/api/jobs/${enc(name)}/files?status=${status}&order=${order}&q=${enc(query)}&limit=${PAGE + 1}&offset=${offset}`);
-      setMore(r.length > PAGE);
-      setRows((cur) => (offset ? [...cur, ...r.slice(0, PAGE)] : r.slice(0, PAGE)));
+      const r = await api.get<FileSearch>(`/api/jobs/${enc(name)}/files/search?${params}&order=${order}&limit=${PAGE}${after ? `&after=${after}` : ""}`);
+      if (mine !== turn.current) return;
+      setProblem("");
+      setRes(r);
+      setRows((cur) => (after ? [...cur, ...r.rows] : r.rows));
+    } catch (e) {
+      if (mine === turn.current) setProblem((e as Error).message);
     } finally {
-      setLoading(false);
+      if (mine === turn.current) setLoading(false);
     }
   };
-  useEffect(() => { load(0); }, [status, order, query]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { load(); }, [params, order]); // eslint-disable-line react-hooks/exhaustive-deps
+  const live = running && order === "recent" && !searching;
   useEffect(() => {
-    if (!running || order !== "recent") return;
-    const t = window.setInterval(() => { if (rows.length <= PAGE) load(0); }, 3000);
+    if (!live) return;
+    const t = window.setInterval(() => { if (rows.length <= PAGE && !loading) load(); }, 3000);
     return () => window.clearInterval(t);
   }); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const idx = res?.index;
   return (
     <section className="card flush" aria-labelledby="h-files">
       <div className="card-head" style={{ flexDirection: "column", alignItems: "stretch" }}>
         <div style={{ display: "flex", justifyContent: "space-between", gap: 10, flexWrap: "wrap", alignItems: "center" }}>
           <h2 id="h-files">{t("Fichiers et heure de copie")}</h2>
-          <a className="btn small" href={`/api/jobs/${enc(name)}/files.csv?status=${status === "all" ? "" : status}&q=${enc(query)}`}><Icon name="download" />{t("Exporter en CSV")}</a>
+          <a className="btn small" href={`/api/jobs/${enc(name)}/files.csv?${params}`}><Icon name="download" />{t("Exporter en CSV")}</a>
         </div>
+        <input type="search" className="file-search" autoComplete="off" placeholder={t("Rechercher un fichier : nom, morceau de chemin ou chemin complet")} aria-label={t("Rechercher dans les chemins")} value={text.q} onChange={put("q")} />
         <div className="pills" role="group" aria-label={t("Filtrer par statut")}>
           {FILTERS.map(([k, l]) => <button key={k} aria-pressed={status === k} onClick={() => setStatus(k)}>{l}</button>)}
         </div>
         <div className="toolbar">
-          <input type="search" placeholder={t("Rechercher dans les chemins…")} aria-label={t("Rechercher dans les chemins")} value={q} onChange={(e) => setQ(e.target.value)} />
+          <input placeholder={t("Répertoire")} aria-label={t("Limiter à un répertoire")} value={text.folder} onChange={put("folder")} />
+          <label className="inline-label">{t("Copié du")} <input type="datetime-local" aria-label={t("Copié à partir du")} value={text.since} onChange={put("since")} /></label>
+          <label className="inline-label">{t("au")} <input type="datetime-local" aria-label={t("Copié jusqu'au")} value={text.until} onChange={put("until")} /></label>
           <select aria-label={t("Trier")} value={order} onChange={(e) => setOrder(e.target.value)}>
             <option value="recent">{t("Plus récents d'abord")}</option>
             <option value="path">{t("Par chemin")}</option>
             <option value="size">{t("Plus gros d'abord")}</option>
           </select>
-          {running && order === "recent" && <span className="muted" style={{ fontSize: 12 }}>{t("actualisé toutes les 3 s")}</span>}
+          {(searching || text.q || text.folder) && <button className="link-btn" onClick={() => setText({ q: "", folder: "", since: "", until: "" })}>{t("Effacer les filtres")}</button>}
         </div>
+        <div className="muted" role="status" style={{ fontSize: 13 }}>
+          {loading && !rows.length ? t("Recherche…")
+            : searching && res && !res.partial ? (res.found !== null ? count(res.found, t("fichier trouvé"), t("fichiers trouvés")) : res.more ? t("Plus de {n} fichiers trouvés : préciser la recherche, ou tout exporter en CSV", { n: rows.length }) : count(rows.length, t("fichier trouvé"), t("fichiers trouvés")))
+            : live ? t("actualisé toutes les 3 s") : ""}
+          {idx?.converting ? <div>{t("Suivi en cours de conversion pour la recherche rapide : les réponses sont plus lentes en attendant.")}</div>
+            : idx && (idx.state === "building" || idx.state === "waiting") ? <div>{t("Index de recherche en construction ({pct} %) : la recherche marche déjà, plus lentement.", { pct: num(idx.percent) })}</div>
+            : idx?.state === "disk" ? <div>{t("Index de recherche non construit : pas assez de place sur le disque du serveur. La recherche marche, plus lentement.")}</div>
+            : idx?.state === "off" && searching ? <div>{t("Index de recherche désactivé dans le profil (section 5) : la recherche est plus lente.")}</div> : null}
+        </div>
+        {problem && <div className="banner bad" role="alert">{problem}</div>}
+        {res?.partial && <div className="banner warn" role="note">{t("Recherche arrêtée au bout du temps accordé : il peut manquer des fichiers. Saisir un texte plus long, un répertoire ou une période, ou exporter en CSV (toujours complet).")}</div>}
       </div>
       {!rows.length ? <div className="empty">{loading ? t("Chargement…") : t("Aucun fichier pour ce filtre.")}</div> : (
         <div className="table-wrap">
@@ -505,7 +535,7 @@ function FilesTab({ name, running, op }: { name: string; running: boolean; op: b
                     <td style={{ whiteSpace: "nowrap", fontSize: 13 }}>{f.finished ? dateTime(f.finished) : "—"}</td>
                     <td style={{ whiteSpace: "nowrap", fontSize: 13 }}>{f.duration !== null ? dur(f.duration) : "—"}</td>
                     <td style={{ whiteSpace: "nowrap", fontSize: 13 }}>{f.rate ? speed(f.rate) : "—"}</td>
-                    <td><span className={`status s-${s.tone}`}><i />{s.label}</span>{f.status === "failed" && op && !running && <div style={{ marginTop: 4 }}><RetryButton name={name} id={f.id} onDone={() => load(0)} /></div>}</td>
+                    <td><span className={`status s-${s.tone}`}><i />{s.label}</span>{f.status === "failed" && op && !running && <div style={{ marginTop: 4 }}><RetryButton name={name} id={f.id} onDone={() => load()} /></div>}</td>
                   </tr>
                 );
               })}
@@ -513,8 +543,8 @@ function FilesTab({ name, running, op }: { name: string; running: boolean; op: b
           </table>
         </div>
       )}
-      {more && <div style={{ padding: 14, textAlign: "center" }}><button className="btn small" disabled={loading} onClick={() => load(rows.length)}>{t("Afficher {n} de plus", { n: PAGE })}</button></div>}
-      {sheet !== null && <FileSheet name={name} id={sheet} running={running} op={op} onClose={() => setSheet(null)} onChanged={() => load(0)} />}
+      {res?.more && !!rows.length && <div style={{ padding: 14, textAlign: "center" }}><button className="btn small" disabled={loading} onClick={() => load(rows[rows.length - 1].id)}>{t("Afficher {n} de plus", { n: PAGE })}</button></div>}
+      {sheet !== null && <FileSheet name={name} id={sheet} running={running} op={op} onClose={() => setSheet(null)} onChanged={() => load()} />}
     </section>
   );
 }
@@ -620,6 +650,14 @@ const runLabel = (id: string) => {
   return m ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}:${m[5]}:${m[6]}` : id === "server" ? t("ancien journal (avant 0.5)") : id;
 };
 
+function ErasedNote({ before, runs }: { before: string | null; runs: number }) {
+  return <div className="hint">
+    {before ? t("Les lignes d'avant le {date} ont été effacées : ce lancement a dépassé la taille de journal gardée (profil, section 5).", { date: dateTime(Date.parse(before.replace(" ", "T")) / 1000) })
+      : t("Journal tronqué pour {runs} : taille gardée dépassée, les lignes les plus anciennes ont été effacées (profil, section 5).", { runs: count(runs, t("lancement"), t("lancements")) })}{" "}
+    {t("L'état, l'heure de copie et les erreurs de chaque fichier restent dans l'onglet Fichiers.")}
+  </div>;
+}
+
 function LogTab({ name, running, level, run, setRun }: { name: string; running: boolean; level: string; run: string; setRun: (r: string) => void }) {
   const [lvl, setLvl] = useState("");
   const [q, setQ] = useState("");
@@ -638,9 +676,18 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
     let timer: number;
     const load = async () => {
       if (all) {
+        // réponse par morceaux d'environ une seconde : les lignes trouvées s'affichent au fur et à mesure
+        let sum: LogSearch | null = null;
+        setFound(null);
         try {
-          const r = await api.get<LogSearch>(`/api/jobs/${enc(name)}/log/search?level=${lvl}&q=${enc(query)}&since=${enc(since)}&until=${enc(until)}&limit=1000`);
-          if (alive) { setFound(r); setRes((cur) => cur ? { ...cur, runs: r.runs } : { run: "*", runs: r.runs, lines: [], truncated: false }); }
+          do {
+            const left: number = 1000 - (sum?.lines.length || 0);
+            const r: LogSearch = await api.get<LogSearch>(`/api/jobs/${enc(name)}/log/search?step=true&cursor=${enc(sum?.next || "")}&level=${lvl}&q=${enc(query)}&since=${enc(since)}&until=${enc(until)}&limit=${left}`);
+            if (!alive) return;
+            sum = sum ? { ...r, lines: [...sum.lines, ...r.lines], runs_searched: sum.runs_searched + r.runs_searched } : r;
+            setFound(sum);
+            setRes((cur) => cur ? { ...cur, runs: r.runs } : { run: "*", runs: r.runs, lines: [], truncated: false, erased: null });
+          } while (sum.next);
         } catch { /* affiché au prochain essai */ }
         return;
       }
@@ -690,12 +737,14 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
       {all ? (
         <>
           <div className="logview" role="log" aria-live="off">
-            {!found ? <div className="muted" style={{ padding: "4px 14px" }}>{t("Recherche…")}</div>
+            {!found || (found.next && !found.lines.length) ? <div className="muted" style={{ padding: "4px 14px" }}>{t("Recherche…")}</div>
               : !found.lines.length ? <div className="muted" style={{ padding: "4px 14px" }}>{t("Aucune ligne trouvée dans {runs} gardé(s).", { runs: count(found.runs_searched, t("lancement"), t("lancements")) })}</div>
               : found.lines.map((l, i) => (
                 <div key={i}><span className="lt">{l.t || runLabel(l.run)}</span><span className={`ll lv-${l.level}`}>{l.level}</span><span>{l.msg}</span></div>
               ))}
           </div>
+          {found?.next && !!found.lines.length && <div className="hint" role="status">{t("Recherche en cours : {n} lancement(s) parcouru(s) sur {total}…", { n: found.runs_searched, total: found.runs.length })}</div>}
+          {!!found?.erased?.length && <ErasedNote before={null} runs={found.erased.length} />}
           {found?.truncated && <div className="hint">{t("Les 1 000 lignes les plus récentes sont affichées : « Exporter le résultat » donne toutes les lignes trouvées.")}</div>}
         </>
       ) : (<>
@@ -705,6 +754,7 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
           <div key={i}><span className="lt">{l.t.slice(11) || "        "}</span><span className={`ll lv-${l.level}`}>{l.level}</span><span>{l.msg}</span></div>
         ))}
       </div>
+      {res?.erased && <ErasedNote before={res.erased.before} runs={1} />}
       {res?.truncated && <div className="hint">{t("Seules les 1 000 dernières lignes sont affichées : télécharger le journal pour l'avoir en entier.")}</div>}
       </>)}
     </section>

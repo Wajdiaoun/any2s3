@@ -71,7 +71,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf any2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./any2s3-0.11.1-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./any2s3-0.12.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo any2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now any2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -85,7 +85,7 @@ Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun
 Sur un serveur où nfs2s3 (0.6 ou avant, RPM, ISO ou OVA) est installé, il suffit d'installer le RPM any2s3 :
 
 ```bash
-sudo dnf install ./any2s3-0.11.1-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
+sudo dnf install ./any2s3-0.12.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
 ```
 
 Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :
@@ -188,6 +188,21 @@ Dans la tâche, onglet **Fichiers** : filtrer « En échec », chercher un nom, 
 - une **explication** de la dernière erreur avec la commande à lancer. Par exemple, pour une lecture refusée : `setfacl -m u:any2s3:r <fichier>`. Pour une erreur d'entrée/sortie : `dd if=<fichier> of=/dev/null bs=1M` et `dmesg` ;
 - **Tester la lecture** : relit le fichier tout de suite, avec le compte du service, sans rien copier. Le test vérifie chaque répertoire parent (et nomme celui qui bloque), l'ouverture, puis la lecture du début et de la fin. Pour une source S3, il relit l'objet ;
 - **Relancer ce fichier** une fois la cause corrigée.
+
+### Avec des millions de fichiers
+
+La page **Fichiers** cherche dans tous les fichiers de la tâche : nom, morceau de chemin ou chemin complet collé tel quel, avec un répertoire, un statut et une période de copie. Mesures sur un suivi de 50 millions de fichiers (2 processeurs, 7 Gio de mémoire, disque de machine virtuelle) :
+
+| Action | 0.11 | 0.12 |
+|---|---|---|
+| Ouvrir la page Fichiers | 71 s | 2 ms |
+| Compteurs du suivi en direct | 18,6 s | moins de 1 ms |
+| Chercher un nom de fichier | 20 s | 0,2 à 1,3 s (jusqu'à 6 s la première fois, cache disque vide) |
+
+- **Index de recherche** : construit en arrière-plan après le scan, à partir de 100 000 fichiers (environ 10 min et 2,8 Gio pour 50 millions). En attendant, la recherche marche, plus lentement. Il n'est pas construit si le disque manque de place. Pour s'en passer : `tracking: {search_index: false}` dans le profil, ou section 5 du formulaire.
+- **Suivi** : environ 0,45 Gio par million de fichiers, en plus de l'index.
+- **Mise à jour depuis une version antérieure** : les suivis sont convertis en arrière-plan, sans rien recopier (2 min pour 50 millions de fichiers).
+- Une recherche qui dépasse 10 s s'arrête et le signale ; l'export CSV est toujours complet.
 
 ## Journaux des grosses copies
 

@@ -280,6 +280,12 @@ class Logs(_Strict):
         return v
 
 
+class Tracking(_Strict):
+    """Suivi des fichiers. search_index : index de recherche des chemins, pour retrouver un fichier en moins
+    d'une seconde parmi des millions (environ 60 à 150 Mio par million de fichiers, construit après le scan)."""
+    search_index: bool = True
+
+
 class Resilience(_Strict):
     """Coupures et redémarrages.
 
@@ -332,6 +338,7 @@ class Profile(_Strict):
     schedule: Schedule = Field(default_factory=Schedule)
     logs: Logs = Field(default_factory=Logs)
     resilience: Resilience = Field(default_factory=Resilience)
+    tracking: Tracking = Field(default_factory=Tracking)
 
     @field_validator("version")
     @classmethod

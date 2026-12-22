@@ -19,11 +19,12 @@ from pathlib import Path
 from ..core import journal as J
 from dataclasses import asdict
 
-from ..core import activity, insights
+from ..core import activity, filesearch, insights, searchindex
 from ..core.diagnose import explain
 from ..core.engine import PHASE_LABELS, Job, JobLocked, TargetMismatch, target_change
 from ..core.keys import display_path
-from ..core.logfiles import forward_lines, matching_lines_reversed, reverse_lines, run_files, run_handler
+from ..core.logfiles import (erased_files, first_stamp, forward_lines, matching_lines_reversed, reverse_lines, run_files,
+                             run_handler)
 from ..profiles.model import Profile
 from ..secrets import SecretStore
 from ..units import parse_size
@@ -84,10 +85,12 @@ class JobManager:
         self._threads: dict[str, threading.Thread] = {}
         self._errors: dict[str, str] = {}
         self._lock = threading.Lock()
+        self._tracking_guard = threading.Lock()
         self._shutting_down = False
         self._insights: dict[str, dict] = {}         # nom -> {"data", "sig", "at", "error"}
         self._computing: dict[str, threading.Thread] = {}
         self._activity: activity.ActivityStore | None = None
+        self._tracking: dict[str, threading.Lock] = {}   # tâche en cours ou suivi en conversion, pas les deux
         # les messages de any2s3 sont tous émis ; chaque journal (service, tâche) filtre selon son niveau
         logging.getLogger("any2s3").setLevel(logging.DEBUG)
 
@@ -168,6 +171,10 @@ class JobManager:
             old = self._insights.get(name)
             self._insights[name] = {"data": data or (old and old["data"]), "error": error, "sig": sig, "run": run,
                                     "at": time.time(), "seconds": time.monotonic() - t0}
+
+    def tracking_lock(self, name: str) -> threading.Lock:
+        with self._tracking_guard:
+            return self._tracking.setdefault(name, threading.Lock())
 
     def _marker(self, name: str) -> Path:
         return self.state_dir / "jobs" / name / ".running"
@@ -261,12 +268,18 @@ class JobManager:
 
             def run():
                 handler = self._file_handler(job)
+                lock = self.tracking_lock(profile.name)
+                if not lock.acquire(blocking=False):   # conversion du suivi en cours : on attend sa fin
+                    job.set_phase("upgrade")
+                    lock.acquire()
                 try:
+                    searchindex.check(self.journal_path(profile.name))
                     job.run(retry_failed=retry_failed, dry_run=dry_run, reset=reset, keep_target=keep)
                 except Exception as exc:  # noqa: BLE001
                     log.exception(tr('tâche %s'), profile.name)
                     self._errors[profile.name] = str(exc)
                 finally:
+                    lock.release()
                     # arrêt du service : le marqueur reste, la tâche repartira au prochain démarrage
                     if not self._shutting_down:
                         marker.unlink(missing_ok=True)
@@ -520,7 +533,7 @@ class JobManager:
         if not run_id:
             run_id = job.run_id if job is not None and self.running(name) else (runs[0] if runs else None)
         if run_id is None or run_id not in runs:
-            return {"run": run_id, "runs": runs, "lines": [], "truncated": False}
+            return {"run": run_id, "runs": runs, "lines": [], "truncated": False, "erased": None}
         keep, parse = self._line_filter(level, search)
         out: list[dict] = []
         truncated = False
@@ -533,20 +546,70 @@ class JobManager:
                 truncated = more or len(out) >= limit
                 break
         out.reverse()
-        return {"run": run_id, "runs": runs, "lines": out, "truncated": truncated}
+        return {"run": run_id, "runs": runs, "lines": out, "truncated": truncated,
+                "erased": self.erased_logs(name, run_id)}
+
+    @staticmethod
+    def _covers(since: str, until: str):
+        """Ce fichier de journal peut-il contenir des lignes de la période ? (évite d'ouvrir les autres)"""
+        def when(v: str) -> float | None:
+            try:
+                return datetime.fromisoformat(v).timestamp() if v else None
+            except ValueError:
+                return None
+        lo, hi = when(since), when(until)
+
+        def covers(f: Path) -> bool:
+            if lo is not None and f.stat().st_mtime < lo - 60:      # dernière écriture avant la période
+                return False
+            if hi is not None:
+                start = when(first_stamp(f).split(",")[0])
+                if start is not None and start > hi + 7200:         # marge pour le changement d'heure
+                    return False
+            return True
+        return covers
+
+    def erased_logs(self, name: str, run_id: str) -> dict | None:
+        """Lignes les plus anciennes de ce lancement effacées par la limite de taille : jusqu'à quand ?"""
+        n = erased_files(self.state_dir / "jobs" / name / "logs" / f"{run_id}.purge")
+        files = self._log_files(name, run_id) if n else []
+        return {"run": run_id, "files": n, "before": first_stamp(files[0])[:19]} if files else None
+
+    def _erased_runs(self, name: str, runs: list[str]) -> list[dict]:
+        return [e for e in (self.erased_logs(name, r) for r in runs) if e]
 
     def search_logs(self, name: str, *, search: str = "", level: str = "", since: str = "", until: str = "",
-                    limit: int = 500) -> dict:
+                    limit: int = 500, cursor: str = "", budget: float | None = None) -> dict:
         """Recherche dans tous les lancements gardés (fichiers compressés compris), du plus récent au plus
-        ancien ; `since` / `until` : « AAAA-MM-JJ HH:MM » (heure locale du serveur)."""
+        ancien ; `since` / `until` : « AAAA-MM-JJ HH:MM » (heure locale du serveur).
+
+        Avec `budget` (secondes), la réponse arrive par morceaux : `next` est à redonner dans `cursor` pour
+        continuer. Il désigne le dernier fichier lu par la date de sa première ligne, qui ne change pas quand
+        les fichiers tournent pendant une copie."""
         keep, parse = self._line_filter(level, search, since, until)
+        covers = self._covers(since, until)
+        runs = self.log_runs(name)
+        at_run, _, at_stamp = cursor.partition("|")
+        end = None if budget is None else time.monotonic() + budget
         out: list[dict] = []
-        truncated = False
-        scanned = 0
-        for run_id in self.log_runs(name):
-            files = self._log_files(name, run_id)
-            for f in reversed(files):
-                got, more = matching_lines_reversed(f, keep, limit - len(out))
+        truncated, scanned, following = False, 0, None
+        for run_id in runs:
+            if at_run and run_id > at_run:
+                continue
+            for f in reversed(self._log_files(name, run_id)):
+                stamp = first_stamp(f) if end is not None else ""
+                if run_id == at_run and not stamp < at_stamp:
+                    continue
+                if end is not None and time.monotonic() > end and following is not None:
+                    return {"lines": out, "truncated": False, "runs_searched": scanned, "runs": runs, "next": following,
+                            "erased": []}
+                following = f"{run_id}|{stamp}"
+                try:
+                    if not covers(f):
+                        continue
+                    got, more = matching_lines_reversed(f, keep, limit - len(out))
+                except OSError:      # effacé entre-temps par la rotation
+                    continue
                 for raw in got:
                     t, lvl, thread, msg = parse(raw)
                     out.append({"run": run_id, "t": t, "level": lvl, "thread": thread.split(":", 1)[-1], "msg": msg})
@@ -556,13 +619,17 @@ class JobManager:
             scanned += 1
             if truncated:
                 break
-        return {"lines": out, "truncated": truncated, "runs_searched": scanned, "runs": self.log_runs(name)}
+        return {"lines": out, "truncated": truncated, "runs_searched": scanned, "runs": runs, "next": None,
+                "erased": self._erased_runs(name, runs)}
 
     def iter_search(self, name: str, *, search: str = "", level: str = "", since: str = "", until: str = ""):
         """Toutes les lignes trouvées, dans l'ordre chronologique (export, sans limite)."""
         keep, _parse = self._line_filter(level, search, since, until)
+        covers = self._covers(since, until)
         for run_id in reversed(self.log_runs(name)):
             for f in self._log_files(name, run_id):
+                if not covers(f):
+                    continue
                 for raw in forward_lines(f):
                     if keep(raw):
                         yield f"{run_id} {raw}\n"
@@ -602,22 +669,43 @@ class JobManager:
             return "completed"
         return "never_run"
 
-    def files(self, name: str, statuses: tuple[str, ...] | None, limit: int = 100, offset: int = 0, *,
-              search: str = "", order: str = "recent") -> list[dict]:
+    @staticmethod
+    def relative_path(profile: Profile, text: str) -> str:
+        """Chemin complet collé par l'utilisateur -> chemin relatif à la source, comme dans le suivi."""
+        src = profile.source
+        if src.type == "s3":
+            roots = [f"s3://{src.s3.bucket}/{src.s3.prefix}"]  # type: ignore[union-attr]
+        else:
+            roots = [os.path.abspath(src.path).rstrip("/") + "/"]  # type: ignore[arg-type]
+        for root in roots:
+            if text.startswith(root):
+                return text[len(root):]
+            if text.rstrip("/") + "/" == root:
+                return ""
+        return text
+
+    def find_files(self, name: str, q: filesearch.Query, *, budget: float | None = 10.0) -> filesearch.Result:
+        """Fichiers de la tâche : filtres, tri, page (voir core/filesearch)."""
         jp = self.journal_path(name)
         if not jp.exists():
-            return []
+            return filesearch.Result(found=0)
         try:
             j = J.Journal(jp, readonly=True)
         except sqlite3.Error:
-            return []
+            return filesearch.Result()
         try:
-            return [self._file_view(r) for r in j.list_files(statuses, search=search, order=order, limit=limit,
-                                                              offset=offset)]
-        except sqlite3.Error:
-            return []
+            res = filesearch.search(j, q, budget=budget)
+            res.rows = [self._file_view(r) for r in res.rows]
+            return res
+        except sqlite3.Error as exc:   # suivi en cours de création par la tâche
+            log.debug("find_files %s : %s", name, exc)
+            return filesearch.Result()
         finally:
             j.close()
+
+    def files(self, name: str, statuses: tuple[str, ...] | None, limit: int = 100, offset: int = 0, *,
+              search: str = "", order: str = "recent") -> list[dict]:
+        return self.find_files(name, filesearch.Query(statuses=statuses, text=search, order=order, limit=limit + offset)).rows[offset:]
 
     @staticmethod
     def _file_view(r: dict) -> dict:
@@ -629,7 +717,7 @@ class JobManager:
                 "error": r["error"], "attempts": r["attempts"], "sha256": r["sha256"],
                 "started": started, "finished": finished, "duration": duration, "rate": rate}
 
-    def files_csv(self, name: str, statuses: tuple[str, ...] | None, search: str = ""):
+    def files_csv(self, name: str, q: filesearch.Query):
         """Export complet (générateur de lignes CSV), par lots : mémoire constante."""
         jp = self.journal_path(name)
         if not jp.exists():
@@ -641,11 +729,10 @@ class JobManager:
             w = csv.writer(buf, delimiter=";")
             w.writerow(_csv_header())
             fmt = lambda t: datetime.fromtimestamp(t).isoformat(sep=" ", timespec="seconds") if t else ""  # noqa: E731
-            offset = 0
-            while True:
-                rows = j.list_files(statuses, search=search, order="id", limit=5000, offset=offset)
-                if not rows:
-                    break
+            yield buf.getvalue()     # tout de suite : le navigateur sait que l'export a commencé
+            buf.seek(0)
+            buf.truncate()
+            for rows in filesearch.batches(j, q):
                 for r in rows:
                     v = self._file_view(r)
                     w.writerow([tr(STATUS_FR.get(v["status"], v["status"])), v["path"], v["key"] or "", v["size"],
@@ -655,7 +742,6 @@ class JobManager:
                 yield buf.getvalue()
                 buf.seek(0)
                 buf.truncate()
-                offset += len(rows)
         finally:
             j.close()
 
@@ -663,19 +749,26 @@ class JobManager:
         """Oublie le suivi de la tâche (journal) ; rapports et journaux d'activité sont gardés."""
         if self.running(name):
             raise JobLocked(tr("la tâche tourne : l'arrêter avant de réinitialiser son suivi"))
+        self._not_converting(name)
         base = self.journal_path(name)
         for suffix in ("", "-wal", "-shm"):
             Path(str(base) + suffix).unlink(missing_ok=True)
+        searchindex.remove(base)
         self._jobs.pop(name, None)
         self._errors.pop(name, None)
         log.info(tr('suivi de la tâche %s réinitialisé'), name)
 
     # ------------------------------------------------------------ fiche d'un fichier
+    def _not_converting(self, name: str) -> None:
+        if not self.running(name) and self.tracking_lock(name).locked():
+            raise JobLocked(tr("le suivi de cette tâche est en cours de conversion : réessayer dans quelques minutes"))
+
     def _journal_for_write(self, name: str) -> tuple[J.Journal, bool]:
         """Journal de la tâche : celui de la copie en cours, ou ouvert pour l'occasion (à refermer)."""
         job = self._jobs.get(name)
         if job is not None and self.running(name) and job.journal is not None:
             return job.journal, False
+        self._not_converting(name)
         return J.Journal(self.journal_path(name)), True
 
     def _source_path(self, profile: Profile, relpath: bytes) -> str:
@@ -758,6 +851,7 @@ class JobManager:
     def retry_file(self, name: str, file_id: int) -> None:
         if self.running(name):
             raise JobLocked(tr('la tâche tourne : relancer les échecs après son arrêt, ou utiliser « Relancer les échecs »'))
+        self._not_converting(name)
         j = J.Journal(self.journal_path(name))
         try:
             j.set_status(file_id, J.PENDING)

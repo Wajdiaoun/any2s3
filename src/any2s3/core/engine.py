@@ -10,6 +10,7 @@ import fcntl
 import json
 import logging
 import os
+import shutil
 import queue
 import threading
 import time
@@ -237,6 +238,7 @@ KIND_LABELS = {"source": N_("la source"), "s3": N_("le stockage S3")}
 
 PHASE_LABELS = {
     "init": N_("démarrage"),
+    "upgrade": N_("conversion du suivi (une seule fois)"),
     "connect": N_("connexion au S3"),
     "scan": N_("scan de la source"),
     "prepare": N_("préparation (reprise des envois interrompus)"),
@@ -603,6 +605,7 @@ class Job:
             monitor.start()
             watcher.start()
             try:
+                self._upgrade_journal(jrnl)
                 self._check_target(jrnl, keep=keep_target)
                 self.result = self._run(jrnl, dry_run=dry_run, retry_failed=retry_failed,
                                         retry_passes=retry_passes, on_scan=on_scan, t0=t0)
@@ -617,6 +620,16 @@ class Job:
                 monitor.join(3)
             self.recorder.close()
             unbind_thread_prefix(self.tag)
+
+    def _upgrade_journal(self, jrnl: J.Journal) -> None:
+        """Gros suivi d'une version antérieure : totaux et index de tri ajoutés avant la copie."""
+        if not jrnl.needs_upgrade:
+            return
+        if shutil.disk_usage(self.dir).free < jrnl.upgrade_bytes() + (1 << 30):
+            log.warning(tr("suivi de %s non converti : pas assez de place sur le disque"), self.profile.name)
+            return
+        self.set_phase("upgrade")
+        jrnl.upgrade(self.stop.is_set)
 
     def _run(self, jrnl: J.Journal, *, dry_run: bool, retry_failed: bool, retry_passes: int, on_scan,
              t0: float) -> RunResult:
@@ -923,7 +936,8 @@ class Job:
         keep = self.profile.logs.keep_runs
         runs = sorted({p.name.split("-summary.json")[0] for p in rdir.glob("*-summary.json")})
         for old in runs[:-keep] if len(runs) > keep else []:
-            for f in list(rdir.glob(f"{old}-*")) + list((self.dir / "logs").glob(f"{old}.log*")):
+            for f in list(rdir.glob(f"{old}-*")) + list((self.dir / "logs").glob(f"{old}.log*")) \
+                    + [self.dir / "logs" / f"{old}.purge"]:
                 try:
                     f.unlink()
                 except OSError:

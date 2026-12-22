@@ -114,16 +114,18 @@ Test : [`test_full_journey`](../tests/e2e/test_ui.py)
 
 ## 5. Heure de copie de chaque fichier
 
-**But :** Retrouver un fichier et savoir quand il a été copié.
+**But :** Retrouver un fichier, même parmi des millions, et savoir quand il a été copié.
 
 **Étapes**
 
 1. Onglet « Fichiers »
 2. Rechercher « f1 »
+3. Coller un chemin complet, puis limiter à un répertoire
 
 **Vérifié automatiquement**
 
 - 11 fichiers trouvés (f1, f10 à f19), et eux seuls
+- Un seul fichier pour le chemin complet, 30 pour le répertoire
 - Taille, dates, durée, débit et statut de chacun
 
 Test : [`test_full_journey`](../tests/e2e/test_ui.py)
@@ -461,6 +463,8 @@ Une sélection des tests du moteur et de l'API. L'installation du RPM, la mise �
 | S3 derrière un proxy avec authentification | [`test_http_proxy_with_auth_and_no_proxy`](../tests/integration/test_copy.py) |
 | Montage NFS figé : l'outil ne se bloque pas avec lui | [`test_stuck_mount_never_blocks`](../tests/integration/test_reprise.py) |
 | Limite de débit respectée | [`test_rate_limit_is_respected`](../tests/integration/test_copy.py) |
+| Index de recherche : construit en arrière-plan, nouveaux fichiers trouvés avant même d'être indexés | [`test_background_conversion_and_index`](../tests/integration/test_recherche.py) |
+| Lignes de journal effacées par la limite de taille : signalées | [`test_erased_log_lines_are_announced_and_search_comes_in_steps`](../tests/integration/test_recherche.py) |
 | Rôles et protection des requêtes de l'interface | [`test_auth_roles_and_csrf`](../tests/integration/test_web.py) |
 
 ## Rejouer les tests
