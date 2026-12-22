@@ -333,7 +333,7 @@ curl -sf -b /tmp/cj "$API/api/system" | json 'len(d["points"]) > 0 and d["mem_to
 
 step "recherche de fichiers : suivi de la 0.6 converti, index utilisable avec le SQLite de RHEL 9"
 curl -sf -b /tmp/cj "$API/api/jobs/droits/files/search?q=t" | json 'd["partial"], d["index"]["state"], len(d["rows"]) > 0' | tee /dev/stderr \
-    | grep -F "(False, 'small', True)" >/dev/null || fail "recherche de fichiers"
+    | grep -x "False small True" >/dev/null || fail "recherche de fichiers"
 cat > /tmp/index.py <<'PY'
 import sys
 sys.path.insert(0, "/opt/any2s3/lib")
