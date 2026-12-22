@@ -219,12 +219,12 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
         for w in workers:
             w.join(0.5)
         if stop.is_set():
-            raise InterruptedError("scan interrompu")
+            raise InterruptedError(tr('scan interrompu'))
         raise SourceUnavailable(reason[0] if reason else tr('la source ne répond plus'))
     for w in workers:
         w.join()
     if stop.is_set():
-        raise InterruptedError("scan interrompu")
+        raise InterruptedError(tr('scan interrompu'))
     found = stats.files + stats.excluded + stats.deferred
     if found == 0 and sum(n for n, _ in jrnl.counts().values()) > 0:
         # source vide alors que des fichiers étaient connus : prudence, rien n'est marqué disparu

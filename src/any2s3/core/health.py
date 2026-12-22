@@ -9,7 +9,7 @@ bloqué ne bloque jamais la tâche.
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3.i18n import carry, tr
 
 import errno
 import os
@@ -105,7 +105,7 @@ class SourceHealth:
                 except BaseException as exc:  # noqa: BLE001
                     box["error"] = exc
 
-            t = threading.Thread(target=probe, daemon=True, name="source-health")
+            t = threading.Thread(target=carry(probe), daemon=True, name="source-health")
             t.start()
             t.join(self.timeout)
             if t.is_alive():

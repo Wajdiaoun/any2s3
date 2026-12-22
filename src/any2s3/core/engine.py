@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3.i18n import N_, bind_thread_prefix, default_lang, tr, unbind_thread_prefix
 
 import csv
 import errno
@@ -229,19 +229,19 @@ def human_duration(seconds: float) -> str:
         return f"{s // 60} min {s % 60:02d} s"
     if s < 86400:
         return f"{s // 3600} h {(s % 3600) // 60:02d}"
-    return f"{s // 86400} j {(s % 86400) // 3600} h"
+    return tr('{d} j {h} h', d=s // 86400, h=(s % 86400) // 3600)
 
 
-KIND_LABELS = {"source": "la source", "s3": "le stockage S3"}
+KIND_LABELS = {"source": N_("la source"), "s3": N_("le stockage S3")}
 
 PHASE_LABELS = {
-    "init": "démarrage",
-    "connect": "connexion au S3",
-    "scan": "scan de la source",
-    "prepare": "préparation (reprise des envois interrompus)",
-    "copy": "copie",
-    "finishing": "fin des envois en cours",
-    "done": "terminé",
+    "init": N_("démarrage"),
+    "connect": N_("connexion au S3"),
+    "scan": N_("scan de la source"),
+    "prepare": N_("préparation (reprise des envois interrompus)"),
+    "copy": N_("copie"),
+    "finishing": N_("fin des envois en cours"),
+    "done": N_("terminé"),
 }
 
 
@@ -394,13 +394,13 @@ class Job:
             self.phase = phase
             self.phases.append((time.time(), phase))
             if phase not in ("init", "done"):
-                log.info(tr('étape : %s'), PHASE_LABELS.get(phase, phase))
+                log.info(tr('étape : %s'), tr(PHASE_LABELS.get(phase, phase)))
 
     def phase_timeline(self) -> list[dict]:
         out = []
         for i, (t, ph) in enumerate(self.phases):
             end = self.phases[i + 1][0] if i + 1 < len(self.phases) else None
-            out.append({"phase": ph, "label": PHASE_LABELS.get(ph, ph), "start": t, "end": end})
+            out.append({"phase": ph, "label": tr(PHASE_LABELS.get(ph, ph)), "start": t, "end": end})
         return out
 
     # ------------------------------------------------------------------ pilotage
@@ -475,7 +475,7 @@ class Job:
             if self.outage is not None or self.stop.is_set():
                 return
             self._scan_abort.set()
-            label = KIND_LABELS[kind]
+            label = tr(KIND_LABELS[kind])
             mode = res.source_unavailable if kind == "source" else res.s3_unavailable
             now = time.time()
             if mode == "stop":
@@ -499,7 +499,7 @@ class Job:
         if o is None:
             return
         res = self.profile.resilience
-        label = KIND_LABELS[o["kind"]]
+        label = tr(KIND_LABELS[o["kind"]])
         try:
             while not self.stop.is_set():
                 if self.stop.wait(res.check_seconds):
@@ -562,7 +562,7 @@ class Job:
         if o is None:
             return None
         now = time.time()
-        return {"kind": o["kind"], "label": KIND_LABELS[o["kind"]], "since": o["since"], "seconds": now - o["since"],
+        return {"kind": o["kind"], "label": tr(KIND_LABELS[o["kind"]]), "since": o["since"], "seconds": now - o["since"],
                 "reason": o["reason"], "checks": o["checks"], "next_check": o["next_check"],
                 "give_up_at": o["since"] + o["max_wait"] if o["max_wait"] else None}
 
@@ -581,6 +581,8 @@ class Job:
         if retry_passes is None:
             retry_passes = self.profile.resilience.retry_passes
         self._acquire_lock()
+        # langue des journaux et messages de cette tâche : celle du profil, pour tous ses fils
+        bind_thread_prefix(self.tag, self.profile.logs.lang or default_lang())
         monitor = threading.Thread(target=self._monitor, name=f"{self.tag}monitor", daemon=True)
         watcher = threading.Thread(target=self._watch_source, name=f"{self.tag}source-watch", daemon=True)
         try:
@@ -608,6 +610,7 @@ class Job:
             self._release_lock()
             if monitor.is_alive():
                 monitor.join(3)
+            unbind_thread_prefix(self.tag)
 
     def _run(self, jrnl: J.Journal, *, dry_run: bool, retry_failed: bool, retry_passes: int, on_scan,
              t0: float) -> RunResult:
@@ -872,7 +875,7 @@ class Job:
 
         if result.outages:
             log.info(tr('coupures pendant ce lancement : %s'), " ; ".join(
-                f"{KIND_LABELS[o['kind']]} {human_duration(o['end'] - o['since'])}" for o in result.outages))
+                f"{tr(KIND_LABELS[o['kind']])} {human_duration(o['end'] - o['since'])}" for o in result.outages))
         log.info(tr('fin : %s en %.1f s · %d copiés, %d identiques, %d en échec · %s envoyés (moyenne %s)'),
                  {"completed": tr('terminé'), "failed": tr('terminé avec des échecs'),
                   "interrupted": "interrompu"}.get(result.status, result.status), result.seconds,

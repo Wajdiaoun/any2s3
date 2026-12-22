@@ -32,8 +32,16 @@ def normalize(lang: str | None) -> str | None:
     return None
 
 
+_default: str | None = None   # fixée par la commande en ligne (langue du système)
+
+
+def set_default(lang: str | None) -> None:
+    global _default
+    _default = normalize(lang)
+
+
 def default_lang() -> str:
-    return normalize(os.environ.get("ANY2S3_LANG")) or "fr"
+    return _default or normalize(os.environ.get("ANY2S3_LANG")) or "fr"
 
 
 def system_lang() -> str:
@@ -97,6 +105,24 @@ def tr(text: str, /, **kw) -> str:
     """Texte traduit dans la langue courante, puis complété : tr("{n} fichier(s)", n=3)."""
     t = translate(text)
     return t.format(**kw) if kw else t
+
+
+def N_(text: str) -> str:
+    """Marque un texte à traduire plus tard (tables de libellés) : renvoyé tel quel."""
+    return text
+
+
+def carry(fn):
+    """Enveloppe fn pour qu'un autre fil l'exécute dans la langue du fil appelant."""
+    lang = current()
+
+    def run(*a, **kw):
+        token = _request.set(lang)
+        try:
+            return fn(*a, **kw)
+        finally:
+            _request.reset(token)
+    return run
 
 
 _ = translate   # pour les messages des journaux (formatés par logging : « %s », « %d »)

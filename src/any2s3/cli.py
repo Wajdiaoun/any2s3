@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3 import i18n
+from any2s3.i18n import N_, tr
 
 import argparse
 import getpass
@@ -28,7 +29,7 @@ from .units import human_duration, human_rate, human_size, human_speed
 
 EXIT_OK, EXIT_FAILED, EXIT_INTERRUPTED, EXIT_USAGE, EXIT_LOCKED = 0, 1, 3, 64, 75
 
-TEMPLATE = """\
+TEMPLATE = N_("""\
 version: 1
 name: {name}
 source:
@@ -66,7 +67,7 @@ schedule:
   windows:
     - {{ days: [mon-fri], from: "08:00", to: "19:00", rate: 20MB/s }}
     - {{ days: [sat], from: "10:00", to: "14:00", rate: pause }}
-"""
+""")
 
 
 # ---------------------------------------------------------------- utilitaires
@@ -174,7 +175,7 @@ def _run_job(job: Job, args, interactive: bool, logfile) -> int:
         except BaseException as exc:  # noqa: BLE001
             result_box["error"] = exc
 
-    t = threading.Thread(target=runner, name="job", daemon=True)
+    t = threading.Thread(target=runner, name=f"{job.tag}job", daemon=True)
     t.start()
     if interactive:
         _live_progress(job, t)
@@ -239,7 +240,7 @@ def _live_progress(job: Job, thread: threading.Thread) -> None:
             ss = job.scan_live
             bar.update(task, description="scan", total=None)
             if ss is None:
-                return Group(bar, Text("connexion au S3…" if job.phase in ("init", "connect") else tr('parcours de la source…')))
+                return Group(bar, Text(tr('connexion au S3…') if job.phase in ("init", "connect") else tr('parcours de la source…')))
             return Group(bar, Text(tr('parcours de la source : {ss_files} fichiers ({human_size}) dans {ss_dirs} répertoires — {v}', ss_files=ss.files, human_size=human_size(ss.bytes), ss_dirs=ss.dirs, v=ss.current[-70:])))
         o = job.outage_view()
         if o:
@@ -253,7 +254,7 @@ def _live_progress(job: Job, thread: threading.Thread) -> None:
         ]
         active = list(s.active.values())[:5]
         if active:
-            lines.append("en cours : " + ", ".join(a if len(a) < 60 else "…" + a[-57:] for a in active))
+            lines.append(tr('en cours : ') + ", ".join(a if len(a) < 60 else "…" + a[-57:] for a in active))
         return Group(bar, Text("\n".join(lines)))
 
     with Live(render(), refresh_per_second=2, transient=False) as live:
@@ -276,21 +277,21 @@ def _print_summary(job: Job, res, logfile, dry_run: bool) -> None:
         print(tr('  déjà faits: {cnt}  identiques {cnt2}', cnt=cnt(J.DONE), cnt2=cnt(J.SKIPPED)))
         print(tr('  exclus    : {cnt}  reportés (min_age) {cnt2}', cnt=cnt(J.EXCLUDED), cnt2=cnt(J.DEFERRED)))
         return
-    status_txt = {"completed": tr('terminé'), "failed": tr('terminé avec des échecs'), "interrupted": "interrompu (reprenable)"}
-    print(f"\n{status_txt.get(res.status, res.status)} en {human_duration(res.seconds)}")
+    status_txt = {"completed": tr('terminé'), "failed": tr('terminé avec des échecs'), "interrupted": tr('interrompu (reprenable)')}
+    print("\n" + tr('{status} en {duration}', status=status_txt.get(res.status, res.status), duration=human_duration(res.seconds)))
     if res.error:
         print(tr('  ERREUR : {res_error}', res_error=res.error))
     print(tr('  envoyés ce lancement : {res_files_done} fichiers, {human_size}', res_files_done=res.files_done, human_size=human_size(res.bytes_sent))
-          + (f" (+ {human_size(res.bytes_resumed)} repris)" if res.bytes_resumed else ""))
+          + (tr(' (+ {size} repris)', size=human_size(res.bytes_resumed)) if res.bytes_resumed else ""))
     print(tr('  déjà identiques sur S3 : {res_files_skipped}', res_files_skipped=res.files_skipped))
     print(tr('  état global : copiés {cnt}, identiques {cnt2}, en échec {cnt3}, restants {cnt4}, en cours {cnt5}', cnt=cnt(J.DONE), cnt2=cnt(J.SKIPPED), cnt3=cnt(J.FAILED), cnt4=cnt(J.PENDING), cnt5=cnt(J.IN_PROGRESS)))
     if c.get(J.EXCLUDED, (0,))[0] or c.get(J.DEFERRED, (0,))[0]:
         print(tr('  exclus {cnt}, reportés (min_age) {cnt2}', cnt=cnt(J.EXCLUDED), cnt2=cnt(J.DEFERRED)))
     if res.files_failed:
         print(tr('  voir les échecs : any2s3 failed {job_profile_name}  (relancer : any2s3 run <profil> --retry-failed)', job_profile_name=job.profile.name))
-    print(f"  rapport : {res.report}")
+    print(tr('  rapport : {path}', path=res.report))
     if logfile:
-        print(f"  journal : {logfile}")
+        print(tr('  journal : {path}', path=logfile))
 
 
 # ---------------------------------------------------------------- autres commandes
@@ -306,15 +307,15 @@ def cmd_status(args) -> int:
         if args.json:
             print(json.dumps({k: {"files": n, "bytes": b} for k, (n, b) in counts.items()}, indent=2))
             return EXIT_OK
-        labels = [(J.DONE, tr('copiés')), (J.SKIPPED, "identiques"), (J.PENDING, tr('à copier')), (J.IN_PROGRESS, "en cours"),
-                  (J.FAILED, tr('en échec')), (J.DEFERRED, tr('reportés')), (J.EXCLUDED, "exclus"), (J.VANISHED, "disparus")]
+        labels = [(J.DONE, tr('copiés')), (J.SKIPPED, tr('identiques')), (J.PENDING, tr('à copier')), (J.IN_PROGRESS, tr('en cours')),
+                  (J.FAILED, tr('en échec')), (J.DEFERRED, tr('reportés')), (J.EXCLUDED, tr('exclus')), (J.VANISHED, tr('disparus'))]
         for st, label in labels:
             n, b = counts.get(st, (0, 0))
             if n:
                 print(f"  {label:12s} {n:>12d}   {human_size(b):>12s}")
         uploads = j.all_uploads()
         if uploads:
-            print(f"  uploads multipart ouverts (reprenables) : {len(uploads)}")
+            print(tr('  uploads multipart ouverts (reprenables) : {n}', n=len(uploads)))
     finally:
         j.close()
     return EXIT_OK
@@ -351,11 +352,11 @@ def cmd_test(args) -> int:
             line += f" — {step.detail}"
         print(line, flush=True)
         if step.hint:
-            print(f"         conseil : {step.hint}", flush=True)
+            print(tr('         conseil : {hint}', hint=step.hint), flush=True)
 
     res = Probe(profile, _store(args), on_change=show).run()
-    print(f"\n{'Tout est prêt' if res['ok'] else str(res['failures']) + ' problème(s) à corriger'}"
-          f" ({res['warnings']} avertissement(s), {res['elapsed']} s)")
+    head = tr('Tout est prêt') if res['ok'] else tr('{n} problème(s) à corriger', n=res['failures'])
+    print("\n" + head + tr(' ({n} avertissement(s), {s} s)', n=res['warnings'], s=res['elapsed']))
     return EXIT_OK if res["ok"] else EXIT_FAILED
 
 
@@ -389,7 +390,7 @@ def cmd_abort_uploads(args) -> int:
 
 def cmd_profile(args) -> int:
     if args.action == "init":
-        text = TEMPLATE.format(name=args.name)
+        text = tr(TEMPLATE, name=args.name)
         if args.output:
             if os.path.exists(args.output) and not args.force:
                 raise SystemExit(tr('{args_output} existe déjà (--force pour écraser)', args_output=args.output))
@@ -425,7 +426,7 @@ def cmd_secret(args) -> int:
         return EXIT_OK
     if args.action == "set":
         if args.proxy:
-            user = args.username or input("utilisateur proxy : ")
+            user = args.username or input(tr('utilisateur proxy : '))
             pwd = getenv("SECRET_VALUE") or getpass.getpass(tr('mot de passe proxy : '))
             store.set(args.name, {"username": user, "password": pwd})
         else:
@@ -460,6 +461,9 @@ def _diagnostics_on_signal() -> None:
 
 
 def cmd_serve(args) -> int:
+    # le service ne suit pas la langue du système : chaque utilisateur choisit la sienne dans
+    # l'interface, et les journaux suivent le profil (français par défaut, ou ANY2S3_LANG)
+    i18n.set_default(None)
     try:
         import uvicorn
 
@@ -526,7 +530,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     r = sub.add_parser("run", help=tr('lancer ou reprendre une copie'))
     r.add_argument("profile")
-    r.add_argument("-n", "--dry-run", action="store_true", help="scanner seulement, ne rien envoyer")
+    r.add_argument("-n", "--dry-run", action="store_true", help=tr('scanner seulement, ne rien envoyer'))
     r.add_argument("--retry-failed", action="store_true", help=tr('remettre les échecs à zéro avant de lancer'))
     r.add_argument("--reset", action="store_true", help=tr("oublier l'état de la tâche et repartir de zéro"))
     r.add_argument("--full-scan", action="store_true",
@@ -573,7 +577,7 @@ def build_parser() -> argparse.ArgumentParser:
     ss.add_argument("name")
     kind = ss.add_mutually_exclusive_group()
     kind.add_argument("--s3", action="store_true", help=tr('paire de clés S3 (défaut)'))
-    kind.add_argument("--proxy", action="store_true", help="identifiant proxy")
+    kind.add_argument("--proxy", action="store_true", help=tr('identifiant proxy'))
     ss.add_argument("--access-key")
     ss.add_argument("--username")
     ses.add_parser("list")
@@ -581,7 +585,7 @@ def build_parser() -> argparse.ArgumentParser:
     sd.add_argument("name")
     se.set_defaults(func=cmd_secret)
 
-    sv = sub.add_parser("serve", help="lancer l'interface web")
+    sv = sub.add_parser("serve", help=tr("lancer l'interface web"))
     sv.add_argument("--host", help=tr("adresse d'écoute (défaut : server.yaml, sinon 127.0.0.1)"))
     sv.add_argument("--port", type=int, help=tr('port (défaut : server.yaml, sinon 8080)'))
     sv.set_defaults(func=cmd_serve)
@@ -601,6 +605,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # la commande parle la langue de la session (ANY2S3_LANG, sinon LANG / LC_ALL), français par défaut
+    i18n.set_default(i18n.system_lang())
     args = build_parser().parse_args(argv)
     try:
         return args.func(args)
