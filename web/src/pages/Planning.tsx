@@ -2,10 +2,11 @@ import { MouseEvent, useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { api, ApiError, JobState, ProfileData, Window } from "../api";
 import { usePoll, useToast } from "../components/ui";
-import { size, when } from "../format";
+import { count, size, speed, when } from "../format";
+import { t } from "../i18n";
 
 export const DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
-export const DAY_LABELS = ["Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim"];
+export const DAY_LABELS = [t("Lun"), t("Mar"), t("Mer"), t("Jeu"), t("Ven"), t("Sam"), t("Dim")];
 const HOUR_PX = 20;
 
 export function expandDays(spec: string[]): number[] {
@@ -25,7 +26,7 @@ export function expandDays(spec: string[]): number[] {
 const minutes = (hhmm: string) => { const [h, m] = hhmm.split(":").map(Number); return h * 60 + (m || 0); };
 const hhmm = (min: number) => `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 export const kind = (rate: string) => (/^(pause|0)$/i.test(rate.trim()) ? "pause" : /^(unlimited|illimit|off|$)/i.test(rate.trim()) ? "free" : "lim");
-export const rateLabel = (rate: string) => ({ pause: "Pause", free: "Illimité", lim: rate }[kind(rate)]);
+export const rateLabel = (rate: string) => ({ pause: t("Pause"), free: t("Illimité"), lim: rate }[kind(rate)]);
 
 export interface Seg { win: number; day: number; start: number; end: number }
 
@@ -118,35 +119,35 @@ export default function Planning() {
         `/api/profiles/${encodeURIComponent(name)}/schedule`, { ...(profile.schedule || {}), windows });
       setProfile({ ...profile, schedule: r.schedule });
       setDirty(false);
-      toast(r.applied_to_running_job ? "Planning enregistré et appliqué tout de suite à la copie en cours" : "Planning enregistré");
+      toast(r.applied_to_running_job ? t("Planning enregistré et appliqué tout de suite à la copie en cours") : t("Planning enregistré"));
     } catch (e) {
       const ae = e as ApiError;
       const rate = ae.details?.find((d) => d.loc.endsWith(".rate"));
-      toast(rate ? rate.msg : ae.details?.length ? "Une plage est invalide : vérifiez les heures (HH:MM) et le débit" : ae.message, true);
+      toast(rate ? rate.msg : ae.details?.length ? t("Une plage est invalide : vérifiez les heures (HH:MM) et le débit") : ae.message, true);
     }
   };
 
-  if (!profile) return <div className="muted">Chargement…</div>;
+  if (!profile) return <div className="muted">{t("Chargement…")}</div>;
   const w = sel !== null ? windows[sel] : null;
   const selDays = w ? expandDays(w.days) : [];
 
   return (
     <>
-      <div className="crumbs"><Link to="/planning">Planning</Link> / <Link to={`/jobs/${name}`}>{name}</Link></div>
+      <div className="crumbs"><Link to="/planning">{t("Planning")}</Link> / <Link to={`/jobs/${name}`}>{name}</Link></div>
       <header className="page-head">
-        <div><h1>Planning de {name}</h1><p>Pauses et limites de débit par plage horaire. Glissez dans une colonne ou utilisez « Ajouter une plage », puis cliquez sur une plage pour la modifier. Modifiable pendant la copie : appliqué dès l'enregistrement. Fuseau : {profile.schedule?.timezone || "Europe/Paris"}.</p></div>
+        <div><h1>{t("Planning de {name}", { name })}</h1><p>{t("Pauses et limites de débit par plage horaire. Glissez dans une colonne ou utilisez « Ajouter une plage », puis cliquez sur une plage pour la modifier. Modifiable pendant la copie : appliqué dès l'enregistrement. Fuseau :")}{" "}{profile.schedule?.timezone || "Europe/Paris"}.</p></div>
         <div className="btn-row">
-          <button className="btn" onClick={addWindow}>Ajouter une plage</button>
-          <button className="btn primary" onClick={save} disabled={!dirty}>Enregistrer</button>
+          <button className="btn" onClick={addWindow}>{t("Ajouter une plage")}</button>
+          <button className="btn primary" onClick={save} disabled={!dirty}>{t("Enregistrer")}</button>
         </div>
       </header>
       <div className="row">
         <section className="card" style={{ flex: "2 1 640px", minWidth: 0 }} aria-labelledby="h-sem">
           <div className="card-head">
-            <h2 id="h-sem">Semaine type</h2>
+            <h2 id="h-sem">{t("Semaine type")}</h2>
             <div className="legend">
-              <span><i className="b-lim" />Bridé</span><span><i className="b-free" />Illimité</span><span><i className="b-pause" />Pause</span>
-              <span><i style={{ background: "#fff", borderStyle: "dashed", borderColor: "#9AA6B2" }} />Hors plage : {profile.copy?.rate || "illimité"}</span>
+              <span><i className="b-lim" />{t("Bridé")}</span><span><i className="b-free" />{t("Illimité")}</span><span><i className="b-pause" />{t("Pause")}</span>
+              <span><i style={{ background: "#fff", borderStyle: "dashed", borderColor: "#9AA6B2" }} />{t("Hors plage : {rate}", { rate: profile.copy?.rate || t("illimité") })}</span>
             </div>
           </div>
           <div className="table-wrap" onMouseUp={onUp} onMouseLeave={() => setDrag(null)}>
@@ -158,13 +159,13 @@ export default function Planning() {
                 {DAY_LABELS.map((label, d) => (
                   <div key={label}>
                     <div className="week-day-name">{label}</div>
-                    <div className="week-col" onMouseDown={onDown(d)} onMouseMove={onMove(d)} aria-label={`Plages du ${label}`}>
+                    <div className="week-col" onMouseDown={onDown(d)} onMouseMove={onMove(d)} aria-label={t("Plages du {label}", { label })}>
                       {segs.filter((s) => s.day === d).map((s, k) => {
                         const win = windows[s.win];
                         return (
                           <button key={k} type="button" className={`block b-${kind(win.rate)}${sel === s.win ? " sel" : ""}`}
                             style={{ top: (s.start / 60) * HOUR_PX, height: Math.max(12, ((s.end - s.start) / 60) * HOUR_PX) }}
-                            onClick={() => setSel(s.win)} title={`${rateLabel(win.rate)} de ${win.from} à ${win.to}`}>
+                            onClick={() => setSel(s.win)} title={t("{rateLabel} de {from} à {to}", { rateLabel: rateLabel(win.rate), from: win.from, to: win.to })}>
                             {(s.end - s.start) >= 90 ? rateLabel(win.rate) : ""}
                           </button>
                         );
@@ -182,12 +183,12 @@ export default function Planning() {
 
         <aside className="col-1">
           <section className="card" aria-labelledby="h-plage">
-            <h2 id="h-plage">{w ? "Plage sélectionnée" : "Aucune plage sélectionnée"}</h2>
-            {!w && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{windows.length} plage(s). Glissez dans la grille ou cliquez sur « Ajouter une plage ».</p>}
+            <h2 id="h-plage">{w ? t("Plage sélectionnée") : t("Aucune plage sélectionnée")}</h2>
+            {!w && <p className="muted" style={{ margin: 0, fontSize: 13 }}>{count(windows.length, t("plage"), t("plages"))}. {t("Glissez dans la grille ou cliquez sur « Ajouter une plage ».")}</p>}
             {w && sel !== null && (
               <>
                 <fieldset style={{ border: 0, margin: 0, padding: 0 }}>
-                  <legend className="label">Jours</legend>
+                  <legend className="label">{t("Jours")}</legend>
                   <div className="daypick">
                     {DAY_LABELS.map((l, d) => (
                       <label key={l}><input type="checkbox" checked={selDays.includes(d)} onChange={(e) => {
@@ -198,33 +199,33 @@ export default function Planning() {
                   </div>
                 </fieldset>
                 <div className="grid-2">
-                  <div className="field"><label htmlFor="pf">De</label><input id="pf" value={w.from} onChange={(e) => update(sel, { from: e.target.value })} placeholder="08:00" /></div>
-                  <div className="field"><label htmlFor="pt">À</label><input id="pt" value={w.to} onChange={(e) => update(sel, { to: e.target.value })} placeholder="19:00" /></div>
+                  <div className="field"><label htmlFor="pf">{t("De")}</label><input id="pf" value={w.from} onChange={(e) => update(sel, { from: e.target.value })} placeholder="08:00" /></div>
+                  <div className="field"><label htmlFor="pt">{t("À")}</label><input id="pt" value={w.to} onChange={(e) => update(sel, { to: e.target.value })} placeholder="19:00" /></div>
                 </div>
                 <div className="field">
-                  <label htmlFor="pr">Débit</label>
+                  <label htmlFor="pr">{t("Débit")}</label>
                   <select id="pr" value={kind(w.rate) === "lim" ? "lim" : kind(w.rate)} onChange={(e) => update(sel, { rate: e.target.value === "pause" ? "pause" : e.target.value === "free" ? "unlimited" : "20MB/s" })}>
-                    <option value="lim">Limité</option><option value="free">Illimité</option><option value="pause">Pause</option>
+                    <option value="lim">{t("Limité")}</option><option value="free">{t("Illimité")}</option><option value="pause">{t("Pause")}</option>
                   </select>
                 </div>
-                {kind(w.rate) === "lim" && <div className="field"><label htmlFor="prv">Limite</label><input id="prv" value={w.rate} onChange={(e) => update(sel, { rate: e.target.value })} /><div className="hint">Ex. 20MB/s, 500MiB/s.</div></div>}
-                <div className="hint">Une plage qui finit avant de commencer passe minuit (ex. 19:00 → 08:00).</div>
-                <button className="btn danger" onClick={() => { setWindows((ws) => ws.filter((_, j) => j !== sel)); setSel(null); setDirty(true); }}>Supprimer la plage</button>
+                {kind(w.rate) === "lim" && <div className="field"><label htmlFor="prv">{t("Limite")}</label><input id="prv" value={w.rate} onChange={(e) => update(sel, { rate: e.target.value })} /><div className="hint">{t("Ex. 20MB/s, 500MiB/s.")}</div></div>}
+                <div className="hint">{t("Une plage qui finit avant de commencer passe minuit (ex. 19:00 → 08:00).")}</div>
+                <button className="btn danger" onClick={() => { setWindows((ws) => ws.filter((_, j) => j !== sel)); setSel(null); setDirty(true); }}>{t("Supprimer la plage")}</button>
               </>
             )}
           </section>
 
           <section className="card" aria-labelledby="h-fin">
-            <h2 id="h-fin">Heure de fin simulée</h2>
+            <h2 id="h-fin">{t("Heure de fin simulée")}</h2>
             {remaining !== null && capacity ? (
-              <p className="muted" style={{ margin: 0, fontSize: 13 }}>D'après la tâche en cours : {size(remaining)} restants, capacité observée {size(capacity)}/s.</p>
+              <p className="muted" style={{ margin: 0, fontSize: 13 }}>{t("D'après la tâche en cours : {left} restants, capacité observée {rate}.", { left: size(remaining), rate: speed(capacity) })}</p>
             ) : (
               <div className="grid-2">
-                <div className="field"><label htmlFor="vol">Volume à copier</label><input id="vol" value={manual.volume} onChange={(e) => setManual({ ...manual, volume: e.target.value })} /></div>
-                <div className="field"><label htmlFor="capa">Débit possible</label><input id="capa" value={manual.capacity} onChange={(e) => setManual({ ...manual, capacity: e.target.value })} /></div>
+                <div className="field"><label htmlFor="vol">{t("Volume à copier")}</label><input id="vol" value={manual.volume} onChange={(e) => setManual({ ...manual, volume: e.target.value })} /></div>
+                <div className="field"><label htmlFor="capa">{t("Débit possible")}</label><input id="capa" value={manual.capacity} onChange={(e) => setManual({ ...manual, capacity: e.target.value })} /></div>
               </div>
             )}
-            <div className="banner ok" style={{ padding: "12px 14px" }}><strong>{eta ? `Fin : ${when(eta)}` : "Fin : au-delà de 60 jours, ou planning toujours en pause"}</strong></div>
+            <div className="banner ok" style={{ padding: "12px 14px" }}><strong>{eta ? t("Fin : {when}", { when: when(eta) }) : t("Fin : au-delà de 60 jours, ou planning toujours en pause")}</strong></div>
           </section>
         </aside>
       </div>

@@ -153,3 +153,34 @@ def test_diagnosis_recognizes_messages_in_both_languages(lang, title):
             assert explain(None, msg)["title"] == i18n.tr("Lien symbolique ignoré")
     finally:
         i18n.reset_request_lang(token)
+
+
+# ---------------------------------------------------------------- interface web
+WEB = Path(__file__).resolve().parents[2] / "web" / "src"
+
+
+def _web_texts() -> dict[str, str]:
+    import json
+    found: dict[str, str] = {}
+    for path in sorted(WEB.rglob("*.ts*")):
+        if path.name == "i18n.ts":
+            continue
+        text = path.read_text(encoding="utf-8")
+        assert not re.search(r"(?<![\w.])t\(\s*['`]", text), f"{path.name} : t() doit recevoir un texte entre guillemets doubles"
+        for m in re.finditer(r'(?<![\w.])t\(\s*"((?:[^"\\]|\\.)*)"', text):
+            found.setdefault(json.loads(f'"{m.group(1)}"'), f"{path.relative_to(WEB)}:{text[:m.start()].count(chr(10)) + 1}")
+    return found
+
+
+@pytest.mark.skipif(not WEB.exists(), reason="sources de l'interface absentes")
+def test_web_catalog_is_complete_and_consistent():
+    import json
+    en = json.loads((WEB / "i18n.en.json").read_text(encoding="utf-8"))
+    texts = _web_texts()
+    assert len(texts) > 500
+    missing = [f"{w}: {t[:70]!r}" for t, w in texts.items() if t not in en]
+    assert not missing, "textes de l'interface sans traduction :\n" + "\n".join(missing)
+    unused = sorted(set(en) - set(texts))
+    assert not unused, "entrées inutilisées :\n" + "\n".join(unused)
+    bad = [k for k, v in en.items() if _fields(k) != _fields(v) or not v.strip()]
+    assert not bad, bad

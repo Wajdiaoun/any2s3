@@ -1,3 +1,4 @@
+import { lang, t } from "./i18n";
 // Accès à l'API : cookies de session, en-tête anti-CSRF, erreurs lisibles.
 
 export class ApiError extends Error {
@@ -13,7 +14,8 @@ export class ApiError extends Error {
 }
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const headers: Record<string, string> = { "X-Requested-With": "any2s3" };
+  // la langue des messages du serveur suit celle de l'interface
+  const headers: Record<string, string> = { "X-Requested-With": "any2s3", "Accept-Language": lang };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const res = await fetch(path, {
     method,
@@ -38,7 +40,7 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     }
     if (typeof detail === "string" && detail.trim().startsWith("<")) {
       // page d'erreur HTML d'un proxy (nginx 502/504...)
-      throw new ApiError(res.status, res.status === 504 ? "Le serveur n'a pas répondu à temps (délai dépassé)" : `Erreur ${res.status} du serveur web`);
+      throw new ApiError(res.status, res.status === 504 ? t("Le serveur n'a pas répondu à temps (délai dépassé)") : t("Erreur {status} du serveur web", { status: res.status }));
     }
     throw new ApiError(res.status, String(detail || res.statusText));
   }
@@ -54,7 +56,7 @@ export const api = {
 
 // ---------------------------------------------------------------- types
 export type Role = "viewer" | "operator" | "admin";
-export interface Me { username: string; role: Role; version: string }
+export interface Me { username: string; role: Role; version: string; lang?: string | null }
 
 export interface Counts { [status: string]: { files: number; bytes: number } }
 
@@ -163,7 +165,7 @@ export interface ProfileData {
     verify?: string; overwrite?: string; rate?: string; preserve_metadata?: boolean; check_etag?: boolean; retries?: number;
   };
   schedule?: { timezone?: string; windows?: Window[] };
-  logs?: { level?: string; keep_runs?: number };
+  logs?: { level?: string; keep_runs?: number; max_size?: string; max_files?: number; compress?: boolean; lang?: "fr" | "en" | "" };
   resilience?: Resilience;
 }
 

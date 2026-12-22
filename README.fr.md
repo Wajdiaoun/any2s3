@@ -8,7 +8,7 @@
 
 Migre des données vers un stockage S3 (Scality RING / ARTESCA, MinIO, Ceph, AWS…), depuis des fichiers (NFS, SMB monté, disque local) ou **depuis un autre S3** (d'un bucket ou d'un fournisseur à un autre), **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.8 : source S3 (bucket vers bucket). Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.10 : interface, messages et journaux **en anglais** au choix ([Langues](#langues)), unités cohérentes, affichage sur téléphone, formulaire du profil simplifié. Version 0.9 : fiche de chaque fichier (historique des incidents, explication, test de lecture), journaux compressés et recherche dans tous les lancements. Version 0.8 : source S3 (bucket vers bucket). Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -66,7 +66,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf any2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./any2s3-0.7.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./any2s3-0.10.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo any2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now any2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -80,7 +80,7 @@ Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun
 Sur un serveur où nfs2s3 (0.6 ou avant, RPM, ISO ou OVA) est installé, il suffit d'installer le RPM any2s3 :
 
 ```bash
-sudo dnf install ./any2s3-0.7.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
+sudo dnf install ./any2s3-0.10.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
 ```
 
 Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :
@@ -95,6 +95,27 @@ Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :
 Seule différence visible : l'interface demande de se reconnecter une fois (cookie de session renommé).
 
 Sans RPM : `pip install "any2s3[web] @ git+https://github.com/Wajdiaoun/any2s3"` dans un environnement Python 3.11 ou 3.12.
+
+## Langues
+
+any2s3 parle **français et anglais**. Les codes techniques (`EACCES`, `AccessDenied`, statuts de l'API et valeurs du YAML) ne changent jamais : scripts et recherches fonctionnent dans les deux langues.
+
+| Quoi | Langue |
+|---|---|
+| Interface web | choisie par chaque utilisateur (sélecteur en bas du menu, ou sur la page de connexion), enregistrée avec son compte ; par défaut, celle du navigateur |
+| Messages du serveur (erreurs, test de connexion, diagnostic d'un fichier) | celle de l'utilisateur qui demande |
+| Journal d'activité d'une tâche et historique des incidents de ses fichiers | réglée par profil : `logs.lang: en` (section 5 du formulaire, « Langue du journal ») ; français par défaut |
+| Commande `any2s3` | `ANY2S3_LANG` (`fr` ou `en`), sinon la langue de la session (`LANG`, `LC_ALL`), sinon le français |
+
+**À savoir** : sur beaucoup de serveurs RHEL, la session est en anglais (`LANG=en_US.UTF-8`) ; la commande `any2s3` répond alors en anglais. Pour la garder en français :
+
+```bash
+echo 'export ANY2S3_LANG=fr' | sudo tee /etc/profile.d/any2s3-lang.sh
+```
+
+Le service, lui, ne suit pas la langue du système : les journaux des profils existants restent en français tant que `logs.lang` n'est pas réglé. `ANY2S3_LANG=en` dans `/etc/any2s3/env` fait de l'anglais la langue par défaut du service (profils sans `logs.lang`, utilisateurs qui n'ont pas choisi).
+
+Tailles en unités binaires : `Kio`, `Mio`, `Gio` en français, `KiB`, `MiB`, `GiB` en anglais ; l'affichage passe à l'unité suivante dès 1000 (« 0,98 Mio » plutôt que « 1000 Kio »). Les débits se saisissent avec leur unité (`20MB/s`, `500MiB/s`, `20Mo/s`).
 
 ## Source S3 (d'un bucket à un autre)
 
@@ -192,7 +213,7 @@ Joindre ce résultat à un signalement permet de voir exactement où le service 
 
 ## Interface web
 
-`any2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien).
+`any2s3 serve` lance l'interface sur le serveur qui monte la source : la copie tourne sur le serveur, le navigateur ne fait que piloter (fermer l'onglet n'arrête rien). Elle s'utilise sur ordinateur comme sur téléphone (barre du haut compacte avec un bouton de menu, onglets qui défilent).
 
 - **Tableau de bord** : tâches en cours avec ce qu'elles font à l'instant (connexion, scan avec le nombre de fichiers trouvés, copie), débit réel et courbe des 2 dernières minutes, volume restant, échecs.
 - **Tâche**, en quatre onglets :
@@ -200,7 +221,7 @@ Joindre ce résultat à un signalement permet de voir exactement où le service 
   - *Fichiers* : chaque fichier avec sa date d'origine, l'heure de sa copie, sa durée et son débit ; filtres (copiés, identiques, en échec, exclus…), recherche, tri, export CSV complet.
   - *Journal d'activité* : messages horodatés de chaque lancement, filtrables par niveau et par texte, suivis en direct, téléchargeables. Le niveau (erreurs, normal, détaillé avec une ligne par fichier, débogage) se choisit dans le profil.
   - *Historique* : tous les lancements avec durée, volumes, débit moyen, et la courbe de chacun.
-- **Profils** : formulaire complet avec explorateur des répertoires du serveur, import et export YAML, et **test de connexion pas à pas** : source (montage NFS bloqué détecté en 5 s), adresse, DNS, port TCP, TLS et certificat, réponse du service S3 et décalage d'horloge, proxy (tunnel, authentification), identifiants, lecture du bucket, écriture avec contrôle ETag et métadonnées, envoi multipart. Chaque étape répond en quelques secondes au plus et donne un conseil précis en cas d'échec (port fermé, pare-feu, mauvais protocole, CA interne manquante, bucket inexistant, clé erronée…).
+- **Profils** : formulaire complet avec explorateur des répertoires du serveur, import et export YAML, et **test de connexion pas à pas** : source (montage NFS bloqué détecté en 5 s), adresse, DNS, port TCP, TLS et certificat, réponse du service S3 et décalage d'horloge, proxy (tunnel, authentification), identifiants, lecture du bucket, écriture avec contrôle ETag et métadonnées, envoi multipart. Chaque étape répond en quelques secondes au plus et donne un conseil précis en cas d'échec (port fermé, pare-feu, mauvais protocole, CA interne manquante, bucket inexistant, clé erronée…). Pour un nouveau profil, les sections avancées (réseau, journal, coupures) restent repliées avec un résumé de leurs valeurs par défaut ; Enregistrer et Tester restent à portée de main en bas de l'écran.
 - **Planning** : grille de la semaine où l'on dessine les plages à la souris, avec heure de fin simulée.
 - **Administration** : comptes (lecture seule, opérateur, administrateur), secrets chiffrés jamais réaffichés, journal d'audit.
 
@@ -270,6 +291,7 @@ copy:
 logs:
   level: files                    # errors | normal | files (une ligne par fichier) | debug
   keep_runs: 30                   # lancements gardés (journaux et rapports)
+  lang: fr                        # langue du journal : fr (défaut) ou en
 resilience:
   source_unavailable: wait        # wait (attendre puis reprendre seul) | stop
   s3_unavailable: wait
