@@ -57,6 +57,17 @@ def wait_done(c, name, timeout=60):
         time.sleep(0.2)
 
 
+def wait_copying(c, name, timeout=60):
+    """Attend que l'envoi ait vraiment commencé (une machine lente met plusieurs secondes à se connecter)."""
+    t0 = time.time()
+    while True:
+        st = c.get(f"/api/jobs/{name}").json()
+        if st.get("phase") == "copy" and st.get("progress_bytes", 0) > 0:
+            return st
+        assert st["running"] and time.time() - t0 < timeout, st
+        time.sleep(0.1)
+
+
 # ------------------------------------------------------------------ sécurité
 def test_auth_roles_and_csrf(server):
     c, _ = server
@@ -192,15 +203,18 @@ def test_job_pause_resume_stop(server, s3_endpoint, bucket):
     c.put("/api/profiles/lent", json=profile_body(src, s3_endpoint, bucket, rate="4MiB/s", workers=1, part_concurrency=1), headers=H)
     c.post("/api/jobs/lent/start", json={}, headers=H)
     assert c.post("/api/jobs/lent/start", json={}, headers=H).status_code == 409
-    time.sleep(1.5)
+    wait_copying(c, "lent")
     r = c.post("/api/jobs/lent/pause", headers=H)
     assert r.status_code == 200, (r.text, c.get("/api/jobs/lent").json())
     st = r.json()
     assert st["status"] == "paused" and st["rate_limit"] == 0
-    time.sleep(2)  # les parts en cours se terminent
-    p1 = c.get("/api/jobs/lent").json()["progress_bytes"]
-    time.sleep(2)
-    assert c.get("/api/jobs/lent").json()["progress_bytes"] == p1  # plus rien ne part
+    # les parts en cours se terminent (au débit fixé), puis plus rien ne part, bien avant la fin du fichier
+    p1, t0 = -1, time.time()
+    while (now := c.get("/api/jobs/lent").json())["progress_bytes"] != p1:
+        assert time.time() - t0 < 30
+        p1 = now["progress_bytes"]
+        time.sleep(2)
+    assert p1 < now["total_bytes"]
     st = c.post("/api/jobs/lent/resume", headers=H).json()
     assert st["status"] in ("throttled", "running") and not st["paused"]
     c.post("/api/jobs/lent/stop", headers=H)
@@ -220,7 +234,7 @@ def test_schedule_changed_while_running(server, s3_endpoint, bucket):
     login(c, "olivier")
     c.put("/api/profiles/plan", json=profile_body(src, s3_endpoint, bucket, rate="4MiB/s", workers=1, part_concurrency=1), headers=H)
     c.post("/api/jobs/plan/start", json={}, headers=H)
-    time.sleep(1.5)
+    wait_copying(c, "plan")
     assert c.put("/api/profiles/plan", json=profile_body(src, s3_endpoint, bucket), headers=H).status_code == 409
     pause = {"timezone": "UTC", "windows": [{"days": ["all"], "from": "00:00", "to": "00:00", "rate": "pause"}]}
     r = c.put("/api/profiles/plan/schedule", json=pause, headers=H)
@@ -306,7 +320,8 @@ def test_jobs_resume_after_service_restart(tmp_path, s3_endpoint, bucket, s3):
         login(c, "alice")
         c.put("/api/profiles/reboot", json=body, headers=H)
         c.post("/api/jobs/reboot/start", json={}, headers=H)
-        time.sleep(2.5)
+        wait_copying(c, "reboot")
+        time.sleep(1.5)
     # sortie du bloc = arrêt du service : la tâche s'arrête proprement, le marqueur reste
     assert (state / "jobs" / "reboot" / ".running").exists()
     with TestClient(create_app(state, cfg)) as c:
