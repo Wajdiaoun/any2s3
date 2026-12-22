@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import io
 import os
 import threading
@@ -31,7 +33,7 @@ class RateLimiter:
     def set_rate(self, rate: float | None) -> None:
         with self._cond:
             if rate is not None and rate < 0:
-                raise ValueError("débit négatif")
+                raise ValueError(tr('débit négatif'))
             self._refill()
             self._rate = rate
             if rate:
@@ -189,7 +191,7 @@ class ThrottledReader(io.RawIOBase):
         else:
             chunk = os.pread(self._fd, size, self._offset + self._pos)
             if len(chunk) != size:
-                raise IOError("fichier source raccourci pendant l'envoi")
+                raise IOError(tr("fichier source raccourci pendant l'envoi"))
         self._pos += len(chunk)
         if self._pos > self._high:
             if self._on_read:

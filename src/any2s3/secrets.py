@@ -6,6 +6,8 @@ La clé maître vit dans un fichier séparé en 0600 ; le coffre seul ne suffit 
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import base64
 import json
 import os
@@ -39,16 +41,15 @@ class SecretStore:
             mode = self.key_file.stat().st_mode & 0o777
             if mode & 0o077:
                 raise PermissionError(
-                    f"{self.key_file} est lisible par d'autres utilisateurs (mode {oct(mode)}) ; "
-                    f"corriger avec : chmod 600 {self.key_file}"
+                    tr("{self_key_file} est lisible par d'autres utilisateurs (mode {oct}) ; corriger avec : chmod 600 {self_key_file}", self_key_file=self.key_file, oct=oct(mode))
                 )
             raw = self.key_file.read_bytes()
             key = base64.b64decode(raw.strip())
             if len(key) != 32:
-                raise ValueError(f"{self.key_file} : clé maître invalide")
+                raise ValueError(tr('{self_key_file} : clé maître invalide', self_key_file=self.key_file))
             return key
         if not create:
-            raise FileNotFoundError(f"aucune clé maître ({self.key_file}) : aucun secret n'a été enregistré")
+            raise FileNotFoundError(tr("aucune clé maître ({self_key_file}) : aucun secret n'a été enregistré", self_key_file=self.key_file))
         self.dir.mkdir(parents=True, exist_ok=True)
         key = AESGCM.generate_key(bit_length=256)
         fd = os.open(self.key_file, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
@@ -65,7 +66,7 @@ class SecretStore:
         key = self._master_key(create=False)
         blob = self.store_file.read_bytes()
         if not blob.startswith(_MAGIC):
-            raise ValueError(f"{self.store_file} : format inconnu")
+            raise ValueError(tr('{self_store_file} : format inconnu', self_store_file=self.store_file))
         nonce, ct = blob[len(_MAGIC):len(_MAGIC) + 12], blob[len(_MAGIC) + 12:]
         data = AESGCM(key).decrypt(nonce, ct, _MAGIC)
         return json.loads(data.decode("utf-8"))
@@ -92,14 +93,14 @@ class SecretStore:
         with self._lock:
             data = self._load(create=False)
         if name not in data:
-            raise KeyError(f"secret inconnu : {name!r} (voir : any2s3 secret list)")
+            raise KeyError(tr('secret inconnu : {name!r} (voir : any2s3 secret list)', name=name))
         return data[name]
 
     def delete(self, name: str) -> None:
         with self._lock:
             data = self._load(create=False)
             if name not in data:
-                raise KeyError(f"secret inconnu : {name!r}")
+                raise KeyError(tr('secret inconnu : {name!r}', name=name))
             del data[name]
             self._save(data)
 
@@ -119,17 +120,14 @@ def resolve_s3_credentials(ref: str | None, store: SecretStore) -> S3Credentials
         ak, sk = os.environ.get("AWS_ACCESS_KEY_ID"), os.environ.get("AWS_SECRET_ACCESS_KEY")
         if not ak or not sk:
             raise ValueError(
-                "credentials: env, mais AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY ne sont pas définis. "
-                "Le plus simple : enregistrer les clés dans Administration › Secrets (type « Clés S3 »), "
-                "puis les choisir dans le profil, champ « Identifiants ». Sinon : les écrire dans "
-                "/etc/any2s3/env puis systemctl restart any2s3")
+                tr('credentials: env, mais AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY ne sont pas définis. Le plus simple : enregistrer les clés dans Administration › Secrets (type « Clés S3 »), puis les choisir dans le profil, champ « Identifiants ». Sinon : les écrire dans /etc/any2s3/env puis systemctl restart any2s3'))
         return S3Credentials(ak, sk, os.environ.get("AWS_SESSION_TOKEN"))
     name = ref[4:] if ref.startswith("ref:") else ref
     value = store.get(name)
     try:
         return S3Credentials(value["access_key"], value["secret_key"], value.get("session_token"))
     except KeyError as exc:
-        raise ValueError(f"le secret {name!r} n'est pas une paire de clés S3") from exc
+        raise ValueError(tr("le secret {name!r} n'est pas une paire de clés S3", name=name)) from exc
 
 
 def resolve_proxy_credentials(ref: str | None, store: SecretStore) -> tuple[str, str] | None:
@@ -139,4 +137,4 @@ def resolve_proxy_credentials(ref: str | None, store: SecretStore) -> tuple[str,
     try:
         return value["username"], value["password"]
     except KeyError as exc:
-        raise ValueError(f"le secret {ref!r} n'est pas un identifiant proxy") from exc
+        raise ValueError(tr("le secret {ref!r} n'est pas un identifiant proxy", ref=ref)) from exc

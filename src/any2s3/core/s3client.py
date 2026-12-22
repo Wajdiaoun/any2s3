@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import fnmatch
 import ipaddress
 import logging
@@ -66,7 +68,7 @@ def proxy_for(profile: Profile, store: SecretStore, location: S3Location | None 
     endpoint = loc.endpoint or f"https://s3.{loc.region}.amazonaws.com"
     host = urlsplit(endpoint).hostname or ""
     if host_bypasses_proxy(host, net.no_proxy):
-        log.info("endpoint %s dans no_proxy : connexion directe", host)
+        log.info(tr('endpoint %s dans no_proxy : connexion directe'), host)
         return None
     return _proxy_url(net.proxy, resolve_proxy_credentials(net.proxy_credentials, store))
 

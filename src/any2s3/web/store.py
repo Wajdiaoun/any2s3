@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import hashlib
 import hmac
 import json
@@ -129,22 +131,22 @@ class ServerDB:
     # utilisateurs
     def add_user(self, username: str, password: str, role: str) -> None:
         if not _USER_RE.match(username):
-            raise ValueError("nom d'utilisateur invalide (lettres, chiffres, . _ @ -)")
+            raise ValueError(tr("nom d'utilisateur invalide (lettres, chiffres, . _ @ -)"))
         if role not in ROLES:
-            raise ValueError(f"rôle inconnu : {role} ({', '.join(ROLES)})")
+            raise ValueError(tr('rôle inconnu : {role} ({join})', role=role, join=', '.join(ROLES)))
         if len(password) < 10:
-            raise ValueError("mot de passe trop court (10 caractères minimum)")
+            raise ValueError(tr('mot de passe trop court (10 caractères minimum)'))
         with self._lock:
             try:
                 self._db.execute("INSERT INTO users VALUES(?,?,?,?)", (username, hash_password(password), role, time.time()))
             except sqlite3.IntegrityError as exc:
-                raise ValueError(f"l'utilisateur {username} existe déjà") from exc
+                raise ValueError(tr("l'utilisateur {username} existe déjà", username=username)) from exc
 
     def update_user(self, username: str, *, password: str | None = None, role: str | None = None) -> None:
         if role is not None and role not in ROLES:
-            raise ValueError(f"rôle inconnu : {role}")
+            raise ValueError(tr('rôle inconnu : {role}', role=role))
         if password is not None and len(password) < 10:
-            raise ValueError("mot de passe trop court (10 caractères minimum)")
+            raise ValueError(tr('mot de passe trop court (10 caractères minimum)'))
         with self._lock:
             if not self._db.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
                 raise KeyError(username)
@@ -175,7 +177,7 @@ class ServerDB:
         with self._lock:
             fail = self._db.execute("SELECT count, last FROM login_failures WHERE username=?", (username,)).fetchone()
             if fail and fail[0] >= max_failures and now - fail[1] < lockout_s:
-                raise PermissionError("trop d'échecs de connexion : compte verrouillé quelques minutes")
+                raise PermissionError(tr("trop d'échecs de connexion : compte verrouillé quelques minutes"))
             row = self._db.execute("SELECT password, role FROM users WHERE username=?", (username,)).fetchone()
         ok = row is not None and verify_password(password, row[0])
         if row is None:
@@ -234,7 +236,7 @@ class ProfileStore:
 
     def path(self, name: str) -> Path:
         if not _NAME_RE.match(name):
-            raise ValueError(f"nom de profil invalide : {name!r}")
+            raise ValueError(tr('nom de profil invalide : {name!r}', name=name))
         return self.dir / f"{name}.yaml"
 
     def names(self) -> list[str]:

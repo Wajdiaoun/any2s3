@@ -11,6 +11,8 @@ le planning et la surveillance des coupures sont ainsi les mêmes pour toutes le
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import errno
 import hashlib
 import logging
@@ -58,7 +60,7 @@ class FileHandle:
         self.row = row
         st = os.stat(path)
         if st.st_size != row.size or st.st_mtime_ns != row.mtime_ns:
-            raise SourceChanged("fichier modifié depuis le scan : sera recopié au prochain passage")
+            raise SourceChanged(tr('fichier modifié depuis le scan : sera recopié au prochain passage'))
         self.st = st
         self._fd: int | None = None
         self._lock = threading.Lock()
@@ -82,7 +84,7 @@ class FileHandle:
             while got < length:
                 n = os.preadv(fd, [view[got:got + READ_CHUNK]], offset + got)
                 if n == 0:
-                    raise SourceChanged("fichier source raccourci pendant la lecture")
+                    raise SourceChanged(tr('fichier source raccourci pendant la lecture'))
                 got += n
         finally:
             view.release()
@@ -110,7 +112,7 @@ class FileHandle:
     def check_unchanged(self) -> None:
         st = os.stat(self.path)
         if st.st_size != self.row.size or st.st_mtime_ns != self.row.mtime_ns:
-            raise SourceChanged("fichier modifié pendant la copie : sera recopié au prochain passage")
+            raise SourceChanged(tr('fichier modifié pendant la copie : sera recopié au prochain passage'))
 
     def close(self) -> None:
         with self._lock:
@@ -203,7 +205,7 @@ class S3Handle:
         self.key = src.prefix + row.relpath.decode("utf-8")
         head = self._head()
         if not self._same(head):
-            raise SourceChanged("objet source modifié depuis le scan : sera recopié au prochain passage")
+            raise SourceChanged(tr('objet source modifié depuis le scan : sera recopié au prochain passage'))
         self.version = (head.get("ETag") or "").strip('"')
         self.meta = {k.lower(): v for k, v in (head.get("Metadata") or {}).items()}
         self.content_type = head.get("ContentType")
@@ -217,13 +219,13 @@ class S3Handle:
     def _fail(self, exc: BaseException, what: str):
         code, status = _code(exc), _status(exc)
         if code in ("PreconditionFailed", "InvalidRange") or status in (412, 416):
-            raise SourceChanged("objet source remplacé pendant la copie : sera recopié au prochain passage") from exc
+            raise SourceChanged(tr('objet source remplacé pendant la copie : sera recopié au prochain passage')) from exc
         if code in ("NoSuchKey", "NotFound", "404") or status == 404:
-            raise SourceIOError(errno.ENOENT, f"objet source introuvable (supprimé depuis le scan ?) : {self.key}") from exc
+            raise SourceIOError(errno.ENOENT, tr('objet source introuvable (supprimé depuis le scan ?) : {self_key}', self_key=self.key)) from exc
         if code in ("AccessDenied", "403") or status == 403:
-            raise SourceIOError(errno.EACCES, f"source S3, {what} refusé : {describe(exc)}") from exc
+            raise SourceIOError(errno.EACCES, tr('source S3, {what} refusé : {describe}', what=what, describe=describe(exc))) from exc
         if code == "InvalidObjectState":
-            raise SourceIOError(errno.EIO, "objet archivé (GLACIER) : à restaurer avant de pouvoir le copier") from exc
+            raise SourceIOError(errno.EIO, tr('objet archivé (GLACIER) : à restaurer avant de pouvoir le copier')) from exc
         raise SourceIOError(errno.EIO, f"source S3, {what} : {describe(exc)}") from exc
 
     def _retrying(self, what: str, fn):
@@ -243,7 +245,7 @@ class S3Handle:
         raise AssertionError("inaccessible")
 
     def _head(self) -> dict:
-        return self._retrying("lecture des informations", lambda: self.src.client().head_object(
+        return self._retrying(tr('lecture des informations'), lambda: self.src.client().head_object(
             Bucket=self.src.bucket, Key=self.key))
 
     def pread(self, size: int, offset: int) -> bytes:
@@ -260,7 +262,7 @@ class S3Handle:
                 body.close()
             if len(data) != size:
                 # flux coupé en route (le serveur a fermé la connexion) : relu au prochain essai
-                raise ConnectionError(f"lecture incomplète ({len(data)}/{size} octets)")
+                raise ConnectionError(tr('lecture incomplète ({len}/{size} octets)', len=len(data), size=size))
             return data
 
         return self._retrying("lecture", get)
@@ -291,7 +293,7 @@ class S3Handle:
     def check_unchanged(self) -> None:
         head = self._head()
         if not self._same(head) or (head.get("ETag") or "").strip('"') != self.version:
-            raise SourceChanged("objet source modifié pendant la copie : sera recopié au prochain passage")
+            raise SourceChanged(tr('objet source modifié pendant la copie : sera recopié au prochain passage'))
 
     def close(self) -> None:
         pass
@@ -319,7 +321,7 @@ class S3Health:
             except Exception as exc:  # noqa: BLE001  (identifiants illisibles…)
                 ok, reason = False, describe(exc)
             if not ok:
-                reason = f"le S3 source ({self.src.where}) ne répond pas : {reason}"
+                reason = tr('le S3 source ({self_src_where}) ne répond pas : {reason}', self_src_where=self.src.where, reason=reason)
             self._cache = (time.monotonic(), ok, reason)
             return ok, reason
 
@@ -385,14 +387,13 @@ class S3Source:
             except Exception as exc:  # noqa: BLE001
                 code = _code(exc)
                 if code == "NoSuchBucket":
-                    raise FileNotFoundError(f"bucket source introuvable : {self.bucket} ({self.where})") from exc
+                    raise FileNotFoundError(tr('bucket source introuvable : {self_bucket} ({self_where})', self_bucket=self.bucket, self_where=self.where)) from exc
                 if code in ("AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch") or _status(exc) == 403:
-                    raise PermissionError(f"source S3 : liste du bucket {self.bucket} refusée ({describe(exc)}) ; "
-                                          "vérifier les identifiants de la source et leurs droits (s3:ListBucket)") from exc
+                    raise PermissionError(tr('source S3 : liste du bucket {self_bucket} refusée ({describe}) ; vérifier les identifiants de la source et leurs droits (s3:ListBucket)', self_bucket=self.bucket, describe=describe(exc))) from exc
                 if not is_retriable(exc):
                     raise RuntimeError(f"source S3 : {describe(exc)}") from exc
                 if attempt == 3 or stop.wait(min(8.0, 2 ** attempt)):
-                    raise SourceUnavailable(f"le S3 source ({self.where}) ne répond pas : {describe(exc)}") from exc
+                    raise SourceUnavailable(tr('le S3 source ({self_where}) ne répond pas : {describe}', self_where=self.where, describe=describe(exc))) from exc
         raise AssertionError("inaccessible")
 
     def scan(self, jrnl: J.Journal, *, prefix: str, exclude: list[str], min_age: float,
@@ -415,7 +416,7 @@ class S3Source:
             if stop.is_set():
                 raise InterruptedError("scan interrompu")
             if abort.is_set():
-                raise SourceUnavailable(f"le S3 source ({self.where}) ne répond plus")
+                raise SourceUnavailable(tr('le S3 source ({self_where}) ne répond plus', self_where=self.where))
             page = self._list_page(token, stop)
             batch: list[tuple] = []
             for o in page.get("Contents", []) or []:
@@ -431,11 +432,11 @@ class S3Source:
                 mtime_ns = version_ns(o["LastModified"], o.get("ETag"))
                 if rel_txt.endswith("/"):
                     batch.append((rel, size, mtime_ns, None, None, None, None, J.EXCLUDED,
-                                  "clé terminée par « / » avec un contenu : copie impossible sous ce nom"))
+                                  tr('clé terminée par « / » avec un contenu : copie impossible sous ce nom')))
                     continue
                 if o.get("StorageClass") in ARCHIVE_CLASSES:
                     batch.append((rel, size, mtime_ns, None, None, None, None, J.EXCLUDED,
-                                  f"objet archivé ({o['StorageClass']}) : à restaurer avant de pouvoir le copier"))
+                                  tr('objet archivé ({v}) : à restaurer avant de pouvoir le copier', v=o['StorageClass'])))
                     continue
                 try:
                     key = relpath_to_key(rel, prefix)
@@ -443,7 +444,7 @@ class S3Source:
                     batch.append((rel, size, mtime_ns, None, None, None, None, J.EXCLUDED, str(exc)))
                     continue
                 if min_age and (now - o["LastModified"].timestamp()) < min_age:
-                    batch.append((rel, size, mtime_ns, None, None, None, key, J.DEFERRED, "modifié récemment (min_age)"))
+                    batch.append((rel, size, mtime_ns, None, None, None, key, J.DEFERRED, tr('modifié récemment (min_age)')))
                 else:
                     batch.append((rel, size, mtime_ns, None, None, None, key, J.PENDING, None))
             if batch:
@@ -468,7 +469,7 @@ class S3Source:
                 break
         found = stats.files + stats.excluded + stats.deferred
         if found == 0 and sum(n for n, _ in jrnl.counts().values()) > 0:
-            log.warning("bucket source vide alors que %d objet(s) étaient connus : rien n'est marqué comme disparu",
+            log.warning(tr("bucket source vide alors que %d objet(s) étaient connus : rien n'est marqué comme disparu"),
                         sum(n for n, _ in jrnl.counts().values()))
         else:
             jrnl.mark_unseen(scan_id)

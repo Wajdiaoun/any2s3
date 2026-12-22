@@ -6,6 +6,8 @@ fichier, même mal encodé, ne fait planter le scan.
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import logging
 import os
 import queue
@@ -51,7 +53,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
     t0 = time.time()
     root_b = os.fsencode(os.path.abspath(root))
     if not os.path.isdir(root_b):
-        raise FileNotFoundError(f"source introuvable ou pas un répertoire : {root}")
+        raise FileNotFoundError(tr('source introuvable ou pas un répertoire : {root}', root=root))
     excl = Excluder(exclude)
     scan_id = jrnl.new_scan_id()
     stats = ScanStats()
@@ -100,7 +102,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
             return (rel, s.st_size, s.st_mtime_ns, s.st_mode, s.st_uid, s.st_gid, None, J.EXCLUDED, str(exc))
         if min_age and (now - s.st_mtime) < min_age:
             return (rel, s.st_size, s.st_mtime_ns, s.st_mode, s.st_uid, s.st_gid, key, J.DEFERRED,
-                    "modifié récemment (min_age)")
+                    tr('modifié récemment (min_age)'))
         return (rel, s.st_size, s.st_mtime_ns, s.st_mode, s.st_uid, s.st_gid, key, J.PENDING, None)
 
     def excluded_entry(rel: bytes, reason: str) -> tuple:
@@ -122,7 +124,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                 except OSError as exc:
                     if suspect(exc, path):
                         continue
-                    batch.append(excluded_entry(rel_dir or b".", f"répertoire illisible : {exc.strerror}"))
+                    batch.append(excluded_entry(rel_dir or b".", tr('répertoire illisible : {exc_strerror}', exc_strerror=exc.strerror)))
                     put(("err", f"{display_path(path)} : {exc.strerror}"))
                     continue
                 with it:
@@ -137,20 +139,20 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                         try:
                             is_link = de.is_symlink()
                             if is_link and not follow_symlinks:
-                                batch.append(excluded_entry(rel, "lien symbolique ignoré (follow_symlinks: false)"))
+                                batch.append(excluded_entry(rel, tr('lien symbolique ignoré (follow_symlinks: false)')))
                                 continue
                             s = de.stat(follow_symlinks=follow_symlinks)
                         except OSError as exc:
                             if suspect(exc, os.path.join(root_b, rel)):
                                 break
-                            batch.append(excluded_entry(rel, f"stat impossible : {exc.strerror}"))
+                            batch.append(excluded_entry(rel, tr('stat impossible : {exc_strerror}', exc_strerror=exc.strerror)))
                             continue
                         if st.S_ISDIR(s.st_mode):
                             if is_link:
                                 with seen_lock:
                                     ident = (s.st_dev, s.st_ino)
                                     if ident in seen_dirs:
-                                        batch.append(excluded_entry(rel, "boucle de liens symboliques ignorée"))
+                                        batch.append(excluded_entry(rel, tr('boucle de liens symboliques ignorée')))
                                         continue
                                     seen_dirs.add(ident)
                             with pending_lock:
@@ -160,7 +162,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                         elif st.S_ISREG(s.st_mode):
                             batch.append(entry_for_file(rel, s))
                         else:
-                            batch.append(excluded_entry(rel, "fichier spécial (socket, FIFO, périphérique)"))
+                            batch.append(excluded_entry(rel, tr('fichier spécial (socket, FIFO, périphérique)')))
                         if len(batch) >= BATCH:
                             put(("batch", batch))
                             batch = []
@@ -218,7 +220,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
             w.join(0.5)
         if stop.is_set():
             raise InterruptedError("scan interrompu")
-        raise SourceUnavailable(reason[0] if reason else "la source ne répond plus")
+        raise SourceUnavailable(reason[0] if reason else tr('la source ne répond plus'))
     for w in workers:
         w.join()
     if stop.is_set():
@@ -226,8 +228,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
     found = stats.files + stats.excluded + stats.deferred
     if found == 0 and sum(n for n, _ in jrnl.counts().values()) > 0:
         # source vide alors que des fichiers étaient connus : prudence, rien n'est marqué disparu
-        log.warning("source vide alors que %d fichier(s) étaient connus : rien n'est marqué comme disparu "
-                    "(partage démonté ?)", sum(n for n, _ in jrnl.counts().values()))
+        log.warning(tr("source vide alors que %d fichier(s) étaient connus : rien n'est marqué comme disparu (partage démonté ?)"), sum(n for n, _ in jrnl.counts().values()))
     else:
         jrnl.mark_unseen(scan_id)
     stats.seconds = time.time() - t0

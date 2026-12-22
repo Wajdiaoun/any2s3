@@ -6,6 +6,8 @@ Les annotations utilisent typing.Optional/List pour rester compatibles Python 3.
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import re
 from pathlib import Path
 from typing import List, Literal, Optional
@@ -51,7 +53,7 @@ def expand_days(spec: List[str]) -> List[int]:
 def _day_index(token: str) -> int:
     token = _DAY_ALIASES.get(token[:3], token[:3])
     if token not in DAY_NAMES:
-        raise ValueError(f"jour inconnu : {token!r} (mon..sun ou lun..dim)")
+        raise ValueError(tr('jour inconnu : {token!r} (mon..sun ou lun..dim)', token=token))
     return DAY_NAMES.index(token)
 
 
@@ -74,7 +76,7 @@ class S3Location(_Strict):
     @classmethod
     def _check_bucket(cls, v):
         if not re.fullmatch(r"[a-z0-9][a-z0-9.\-_]{1,254}", v):
-            raise ValueError(f"nom de bucket invalide : {v!r}")
+            raise ValueError(tr('nom de bucket invalide : {v!r}', v=v))
         return v
 
     @field_validator("prefix")
@@ -89,7 +91,7 @@ class S3Location(_Strict):
     @classmethod
     def _check_creds(cls, v):
         if v is not None and v != "env" and not v.startswith("ref:"):
-            raise ValueError("credentials doit valoir 'env', 'ref:<nom>' ou être absent")
+            raise ValueError(tr("credentials doit valoir 'env', 'ref:<nom>' ou être absent"))
         return v
 
     @property
@@ -126,11 +128,11 @@ class Source(_Strict):
     def _check_type(self):
         if self.type == "files":
             if not self.path:
-                raise ValueError("source.path : répertoire source obligatoire (source de type « files »)")
+                raise ValueError(tr('source.path : répertoire source obligatoire (source de type « files »)'))
             self.s3 = None
         else:
             if self.s3 is None:
-                raise ValueError("source.s3 : bucket source obligatoire (source de type « s3 »)")
+                raise ValueError(tr('source.s3 : bucket source obligatoire (source de type « s3 »)'))
             self.path = None
             self.follow_symlinks = False
         return self
@@ -199,13 +201,13 @@ class Copy(_Strict):
         if parse_size(self.part_size) < five_mib:
             raise ValueError("part_size doit faire au moins 5MiB (minimum S3)")
         if parse_size(self.max_part_size) < parse_size(self.part_size):
-            raise ValueError("max_part_size doit être >= part_size")
+            raise ValueError(tr('max_part_size doit être >= part_size'))
         if parse_size(self.memory_budget) < parse_size(self.part_size):
-            raise ValueError("memory_budget doit être >= part_size")
+            raise ValueError(tr('memory_budget doit être >= part_size'))
         if parse_size(self.multipart_threshold) > parse_size(self.memory_budget):
-            raise ValueError("multipart_threshold doit être <= memory_budget")
+            raise ValueError(tr('multipart_threshold doit être <= memory_budget'))
         if parse_size(self.multipart_threshold) < 1:
-            raise ValueError("multipart_threshold doit être > 0")
+            raise ValueError(tr('multipart_threshold doit être > 0'))
         return self
 
 
@@ -219,14 +221,14 @@ class Window(_Strict):
     @classmethod
     def _check_days(cls, v):
         if not expand_days(v):
-            raise ValueError("au moins un jour est requis")
+            raise ValueError(tr('au moins un jour est requis'))
         return v
 
     @field_validator("from_", "to")
     @classmethod
     def _check_time(cls, v):
         if not _TIME_RE.match(v):
-            raise ValueError(f"heure invalide : {v!r} (format HH:MM)")
+            raise ValueError(tr('heure invalide : {v!r} (format HH:MM)', v=v))
         return v
 
     @field_validator("rate")
@@ -248,7 +250,7 @@ class Schedule(_Strict):
         try:
             ZoneInfo(v)
         except Exception as exc:  # noqa: BLE001
-            raise ValueError(f"fuseau horaire inconnu : {v!r}") from exc
+            raise ValueError(tr('fuseau horaire inconnu : {v!r}', v=v)) from exc
         return v
 
 
@@ -332,14 +334,14 @@ class Profile(_Strict):
     @classmethod
     def _check_version(cls, v):
         if v > PROFILE_VERSION:
-            raise ValueError(f"profil en version {v}, cet outil ne connaît que la version {PROFILE_VERSION}")
+            raise ValueError(tr('profil en version {v}, cet outil ne connaît que la version {PROFILE_VERSION}', v=v, PROFILE_VERSION=PROFILE_VERSION))
         return v
 
     @field_validator("name")
     @classmethod
     def _check_name(cls, v):
         if not _NAME_RE.match(v):
-            raise ValueError("name : lettres, chiffres, . _ - (64 caractères max)")
+            raise ValueError(tr('name : lettres, chiffres, . _ - (64 caractères max)'))
         return v
 
     # --- import / export -------------------------------------------------
@@ -348,7 +350,7 @@ class Profile(_Strict):
         with open(path, encoding="utf-8") as fh:
             data = yaml.safe_load(fh)
         if not isinstance(data, dict):
-            raise ValueError(f"{path} : le profil doit être un objet YAML")
+            raise ValueError(tr('{path} : le profil doit être un objet YAML', path=path))
         return cls.model_validate(data)
 
     def to_yaml(self) -> str:

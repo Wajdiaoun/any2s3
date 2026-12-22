@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import csv
 import errno
 import fcntl
@@ -337,7 +339,7 @@ class Job:
         except OSError as exc:
             os.close(fd)
             if exc.errno in (errno.EAGAIN, errno.EACCES):
-                raise JobLocked(f"la tâche « {self.profile.name} » tourne déjà (verrou {self.dir / '.lock'})") from exc
+                raise JobLocked(tr('la tâche « {self_profile_name} » tourne déjà (verrou {v})', self_profile_name=self.profile.name, v=self.dir / '.lock')) from exc
             raise
         os.ftruncate(fd, 0)
         os.write(fd, f"{os.getpid()}\n".encode())
@@ -370,15 +372,12 @@ class Job:
                 jrnl.drop_upload(fid)
                 jrnl.set_status(fid, J.PENDING)
             jrnl.set_meta("target", current)
-            log.info("source/destination modifiée (%s) : suivi conservé%s",
+            log.info(tr('source/destination modifiée (%s) : suivi conservé%s'),
                      ", ".join(k for k, v in json.loads(current).items() if json.loads(stored).get(k) != v),
-                     "" if keep else " (aucun fichier encore copié)")
+                     "" if keep else tr(' (aucun fichier encore copié)'))
             return
         raise TargetMismatch(
-            "la source ou la destination du profil a changé depuis le dernier lancement, alors que "
-            f"{copied} fichier(s) ont déjà été copiés vers l'ancienne destination : choisir entre repartir de zéro "
-            "(any2s3 run --reset) et garder le suivi si c'est le même stockage sous une autre adresse "
-            "(any2s3 run --keep-journal)", target_change(self.profile, self.journal_path))
+            tr("la source ou la destination du profil a changé depuis le dernier lancement, alors que {copied} fichier(s) ont déjà été copiés vers l'ancienne destination : choisir entre repartir de zéro (any2s3 run --reset) et garder le suivi si c'est le même stockage sous une autre adresse (any2s3 run --keep-journal)", copied=copied), target_change(self.profile, self.journal_path))
 
     def transfer_config(self) -> TransferConfig:
         cp = self.profile.copy_
@@ -395,7 +394,7 @@ class Job:
             self.phase = phase
             self.phases.append((time.time(), phase))
             if phase not in ("init", "done"):
-                log.info("étape : %s", PHASE_LABELS.get(phase, phase))
+                log.info(tr('étape : %s'), PHASE_LABELS.get(phase, phase))
 
     def phase_timeline(self) -> list[dict]:
         out = []
@@ -412,12 +411,12 @@ class Job:
         """Pause manuelle : les parts en cours se terminent, aucune nouvelle ne démarre."""
         self.user_paused = True
         self.limiter.set_rate(0.0)
-        log.info("pause demandée")
+        log.info(tr('pause demandée'))
 
     def resume(self) -> None:
         self.user_paused = False
         self.limiter.set_rate(self.schedule.rate_at())
-        log.info("reprise demandée")
+        log.info(tr('reprise demandée'))
 
     def apply_live(self, profile: Profile) -> None:
         """Débit hors plages et planning modifiés pendant la copie (le reste du profil est identique)."""
@@ -425,14 +424,14 @@ class Job:
 
         self.profile = profile
         self.set_schedule(profile.schedule)
-        log.info("débit hors plages modifié pendant la copie : %s", human_rate(parse_rate(profile.copy_.rate)))
+        log.info(tr('débit hors plages modifié pendant la copie : %s'), human_rate(parse_rate(profile.copy_.rate)))
 
     def set_schedule(self, model) -> None:
         """Remplace le planning d'une copie en cours ; appliqué tout de suite."""
         self.schedule = Schedule(model, parse_rate(self.profile.copy_.rate))
         if not self.user_paused:
             self.limiter.set_rate(self.schedule.rate_at())
-        log.info("planning modifié pendant la copie (%d plage(s))", len(model.windows))
+        log.info(tr('planning modifié pendant la copie (%d plage(s))'), len(model.windows))
 
     # ------------------------------------------------------------------ coupures
     def _health(self, kind: str) -> tuple[bool, str]:
@@ -480,9 +479,7 @@ class Job:
             mode = res.source_unavailable if kind == "source" else res.s3_unavailable
             now = time.time()
             if mode == "stop":
-                self.fatal = (f"{label[0].upper()}{label[1:]} ne répond plus ({reason}) : tâche arrêtée (réglage "
-                              "« arrêter »), aucun fichier compté en échec ; la relancer à son retour, elle reprendra "
-                              "là où elle s'est arrêtée")
+                self.fatal = (tr("{upper}{v} ne répond plus ({reason}) : tâche arrêtée (réglage « arrêter »), aucun fichier compté en échec ; la relancer à son retour, elle reprendra là où elle s'est arrêtée", upper=label[0].upper(), v=label[1:], reason=reason))
                 self.outages.append({"kind": kind, "since": now, "end": now, "reason": reason, "checks": 0,
                                      "stopped": True})
                 log.error(self.fatal)
@@ -492,9 +489,8 @@ class Job:
             self.outage = {"kind": kind, "since": now, "reason": reason, "checks": 0,
                            "next_check": now + res.check_seconds, "max_wait": res.max_wait_seconds}
             self._healthy.clear()
-        limit = f", abandon après {human_duration(res.max_wait_seconds)}" if res.max_wait_seconds else ""
-        log.warning("%s ne répond plus : %s — copie suspendue, reprise automatique à son retour "
-                    "(vérification toutes les %s%s)", label[0].upper() + label[1:], reason,
+        limit = tr(', abandon après {human_duration}', human_duration=human_duration(res.max_wait_seconds)) if res.max_wait_seconds else ""
+        log.warning(tr('%s ne répond plus : %s — copie suspendue, reprise automatique à son retour (vérification toutes les %s%s)'), label[0].upper() + label[1:], reason,
                     human_duration(res.check_seconds), limit)
         threading.Thread(target=self._watch_outage, name=f"{self.tag}outage", daemon=True).start()
 
@@ -512,7 +508,7 @@ class Job:
                 o["checks"] += 1
                 now = time.time()
                 if ok:
-                    log.info("%s%s est de retour après %s de coupure : reprise de la copie", label[0].upper(),
+                    log.info(tr('%s%s est de retour après %s de coupure : reprise de la copie'), label[0].upper(),
                              label[1:], human_duration(now - o["since"]))
                     with self._outage_lock:
                         self.outages.append({**o, "end": now})
@@ -520,9 +516,7 @@ class Job:
                     return
                 o["reason"], o["next_check"] = reason, now + res.check_seconds
                 if res.max_wait_seconds and now - o["since"] > res.max_wait_seconds:
-                    self.fatal = (f"{label[0].upper()}{label[1:]} est toujours indisponible après "
-                                  f"{human_duration(now - o['since'])} ({reason}) : tâche arrêtée, aucun fichier compté "
-                                  "en échec ; la relancer à son retour, elle reprendra là où elle s'est arrêtée")
+                    self.fatal = (tr("{upper}{v} est toujours indisponible après {human_duration} ({reason}) : tâche arrêtée, aucun fichier compté en échec ; la relancer à son retour, elle reprendra là où elle s'est arrêtée", upper=label[0].upper(), v=label[1:], human_duration=human_duration(now - o['since']), reason=reason))
                     log.error(self.fatal)
                     with self._outage_lock:
                         self.outages.append({**o, "end": now, "stopped": True})
@@ -595,7 +589,7 @@ class Job:
                     p = Path(str(self.journal_path) + suffix)
                     if p.exists():
                         p.unlink()
-                log.info("suivi de la tâche réinitialisé : départ de zéro")
+                log.info(tr('suivi de la tâche réinitialisé : départ de zéro'))
             self.journal = jrnl = J.Journal(self.journal_path)
             jrnl.run_id = self.run_id
             self.stop_monitor = False
@@ -619,11 +613,11 @@ class Job:
              t0: float) -> RunResult:
         src = self.profile.source
         result = RunResult(status="completed")
-        log.info("lancement %s : %s → %s/%s%s", self.run_id, src.label, self.profile.destination.bucket,
+        log.info(tr('lancement %s : %s → %s/%s%s'), self.run_id, src.label, self.profile.destination.bucket,
                  self.profile.destination.prefix, " (simulation)" if dry_run else "")
         if retry_failed:
             n = jrnl.reset_failed()
-            log.info("%d fichier(s) en échec remis dans la file", n)
+            log.info(tr('%d fichier(s) en échec remis dans la file'), n)
         stored_fs = jrnl.get_meta("source_fs")
         if stored_fs:
             self.source_health.expected = tuple(json.loads(stored_fs))
@@ -646,8 +640,7 @@ class Job:
         # 1. scan (refait au retour de la source si elle tombe pendant le parcours)
         stale: list[int] = []
         if self.quick_resume:
-            log.info("reprise rapide : liste du scan complet du %s, %d fichier(s) restant(s) ; les fichiers apparus "
-                     "depuis seront pris en compte au prochain lancement complet",
+            log.info(tr('reprise rapide : liste du scan complet du %s, %d fichier(s) restant(s) ; les fichiers apparus depuis seront pris en compte au prochain lancement complet'),
                      (jrnl.get_meta("scan_finished_at") or "?").replace("T", " "), left)
             result.quick_resume = True
             if not self._source_ready():
@@ -681,7 +674,7 @@ class Job:
                 if not self.wait_healthy():
                     result.status = "interrupted"
                     return self._finish(jrnl, result, t0, write=not dry_run)
-                log.info("nouveau scan de la source après son retour")
+                log.info(tr('nouveau scan de la source après son retour'))
                 continue
             break
         if not self.quick_resume:
@@ -694,7 +687,7 @@ class Job:
             if fs and is_network_fs(fs[0]):
                 jrnl.set_meta("source_fs", json.dumps(list(fs)))
                 self.source_health.expected = fs
-            log.info("scan terminé : %d fichiers, %d octets, %d exclus, %d reportés, %d erreurs, %.1fs",
+            log.info(tr('scan terminé : %d fichiers, %d octets, %d exclus, %d reportés, %d erreurs, %.1fs'),
                      sstats.files, sstats.bytes, sstats.excluded, sstats.deferred, len(sstats.errors), sstats.seconds)
             for err in sstats.errors[:50]:
                 log.warning("scan : %s", err)
@@ -702,8 +695,8 @@ class Job:
         self.total_files = sum(counts.get(s, (0, 0))[0] for s in (J.PENDING, J.IN_PROGRESS, J.FAILED))
         self.total_bytes = sum(counts.get(s, (0, 0))[1] for s in (J.PENDING, J.IN_PROGRESS, J.FAILED))
         already = sum(counts.get(s, (0, 0))[0] for s in (J.DONE, J.SKIPPED))
-        log.info("à copier : %d fichier(s), %d octets%s", self.total_files, self.total_bytes,
-                 f" ({already} déjà copiés lors des lancements précédents)" if already else "")
+        log.info(tr('à copier : %d fichier(s), %d octets%s'), self.total_files, self.total_bytes,
+                 tr(' ({already} déjà copiés lors des lancements précédents)', already=already) if already else "")
         if dry_run:
             result.counts = {k: list(v) for k, v in jrnl.counts().items()}
             return self._finish(jrnl, result, t0, write=False)
@@ -719,7 +712,7 @@ class Job:
                 try:
                     client.abort_multipart_upload(Bucket=bucket, Key=row.key, UploadId=up.upload_id)
                 except Exception as exc:  # noqa: BLE001
-                    log.debug("abort obsolète %s : %s", up.upload_id, describe(exc))
+                    log.debug(tr('abort obsolète %s : %s'), up.upload_id, describe(exc))
                 jrnl.drop_upload(fid)
 
         # 2. copie
@@ -741,7 +734,7 @@ class Job:
                 requeued = c.get(J.PENDING, (0, 0))[0] + c.get(J.IN_PROGRESS, (0, 0))[0]
                 if not requeued or not self.wait_healthy():
                     break
-                log.info("%d fichier(s) remis en file pendant une coupure : nouvelle passe", requeued)
+                log.info(tr('%d fichier(s) remis en file pendant une coupure : nouvelle passe'), requeued)
                 self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING))
                 extra += 1
             for _ in range(retry_passes):
@@ -750,7 +743,7 @@ class Job:
                 failed = jrnl.counts().get(J.FAILED, (0, 0))[0]
                 if not failed:
                     break
-                log.info("nouvelle passe sur %d fichier(s) en échec", failed)
+                log.info(tr('nouvelle passe sur %d fichier(s) en échec'), failed)
                 self.stats.files_failed = 0
                 self._copy_pass(jrnl, uploader, (J.FAILED,))
         finally:
@@ -782,7 +775,7 @@ class Job:
                 except (Interrupted, Requeued):
                     pass
                 except BaseException as exc:  # noqa: BLE001  (bug : on ne perd pas le worker en silence)
-                    log.exception("erreur inattendue sur %s", display_path(row.relpath))
+                    log.exception(tr('erreur inattendue sur %s'), display_path(row.relpath))
                     errors.append(exc)
 
         threads = [threading.Thread(target=worker, name=f"{self.tag}worker-{i}", daemon=True) for i in range(workers)]
@@ -827,7 +820,7 @@ class Job:
                 if rate != self.limiter.rate:
                     from ..units import human_rate
 
-                    log.info("planning : débit %s", human_rate(rate))
+                    log.info(tr('planning : débit %s'), human_rate(rate))
                     self.limiter.set_rate(rate)
                 last_sched = now
             self._sample()
@@ -839,8 +832,7 @@ class Job:
     def _check_breaker(self) -> None:
         threshold = max(10, self.profile.copy_.workers * 3)
         if self.stats.net_failures_in_a_row >= threshold and not self.fatal:
-            self.fatal = (f"S3 injoignable : {self.stats.net_failures_in_a_row} fichiers de suite en échec réseau ; "
-                          "arrêt pour ne pas épuiser les essais (relancer quand le service est rétabli)")
+            self.fatal = (tr('S3 injoignable : {self_stats_net_failures_in_a_row} fichiers de suite en échec réseau ; arrêt pour ne pas épuiser les essais (relancer quand le service est rétabli)', self_stats_net_failures_in_a_row=self.stats.net_failures_in_a_row))
             log.error(self.fatal)
             self.stop.set()
 
@@ -879,10 +871,10 @@ class Job:
         from ..units import human_rate, human_size
 
         if result.outages:
-            log.info("coupures pendant ce lancement : %s", " ; ".join(
+            log.info(tr('coupures pendant ce lancement : %s'), " ; ".join(
                 f"{KIND_LABELS[o['kind']]} {human_duration(o['end'] - o['since'])}" for o in result.outages))
-        log.info("fin : %s en %.1f s · %d copiés, %d identiques, %d en échec · %s envoyés (moyenne %s)",
-                 {"completed": "terminé", "failed": "terminé avec des échecs",
+        log.info(tr('fin : %s en %.1f s · %d copiés, %d identiques, %d en échec · %s envoyés (moyenne %s)'),
+                 {"completed": tr('terminé'), "failed": tr('terminé avec des échecs'),
                   "interrupted": "interrompu"}.get(result.status, result.status), result.seconds,
                  result.files_done, result.files_skipped, result.files_failed, human_size(result.bytes_sent),
                  human_rate(result.avg_bps) if result.avg_bps else "—")
