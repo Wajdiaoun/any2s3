@@ -9,6 +9,8 @@ bloqué ne bloque jamais la tâche.
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import errno
 import os
 import threading
@@ -81,8 +83,7 @@ class SourceHealth:
         if self.expected and is_network_fs(self.expected[0]):
             cur = self.current_fs()
             if cur is None or not is_network_fs(cur[0]):
-                raise OSError(errno.ENODEV, f"le partage {self.expected[1]} n'est plus monté "
-                                            f"({self.root} est maintenant sur le disque local)")
+                raise OSError(errno.ENODEV, tr("le partage {v} n'est plus monté ({self_root} est maintenant sur le disque local)", v=self.expected[1], self_root=self.root))
 
     def check(self, max_age: float = 3.0) -> tuple[bool, str]:
         """(disponible, raison). Jamais plus long que `timeout`, même si le montage est bloqué."""
@@ -92,8 +93,7 @@ class SourceHealth:
                 return self._cache[1], self._cache[2]
             if self._pending is not None and self._pending.is_alive():
                 waited = int(now - self._pending_since)
-                res = (False, f"{self.root} ne répond plus depuis {waited} s (montage NFS bloqué ou serveur "
-                              "injoignable : la lecture reprendra seule à son retour)")
+                res = (False, tr('{self_root} ne répond plus depuis {waited} s (montage NFS bloqué ou serveur injoignable : la lecture reprendra seule à son retour)', self_root=self.root, waited=waited))
                 self._cache = (now, *res)
                 return res
             box: dict = {}
@@ -110,13 +110,13 @@ class SourceHealth:
             t.join(self.timeout)
             if t.is_alive():
                 self._pending, self._pending_since = t, now
-                res = (False, f"{self.root} ne répond pas en {self.timeout:.0f} s (serveur NFS injoignable ?)")
+                res = (False, tr('{self_root} ne répond pas en {self_timeout:.0f} s (serveur NFS injoignable ?)', self_root=self.root, self_timeout=self.timeout))
             elif "error" in box:
                 exc = box["error"]
                 if isinstance(exc, OSError):
                     text = exc.strerror or str(exc)
                     if exc.errno == errno.ENOENT:
-                        text = "introuvable (partage démonté, ou répertoire renommé ?)"
+                        text = tr('introuvable (partage démonté, ou répertoire renommé ?)')
                     res = (False, f"{self.root} : {text}")
                 else:
                     res = (False, f"{self.root} : {exc}")

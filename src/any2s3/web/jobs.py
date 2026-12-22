@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import csv
 import io
 import json
@@ -92,17 +94,17 @@ class JobManager:
             try:
                 profile = profiles.get(name)
             except Exception as exc:  # noqa: BLE001
-                log.error("reprise de %s impossible : profil illisible (%s)", name, exc)
+                log.error(tr('reprise de %s impossible : profil illisible (%s)'), name, exc)
                 continue
             if profile.resilience.after_restart == "manual":
-                log.info("tâche %s interrompue par l'arrêt du serveur : reprise manuelle (réglage du profil)", name)
+                log.info(tr("tâche %s interrompue par l'arrêt du serveur : reprise manuelle (réglage du profil)"), name)
                 continue
             try:
                 self.start(profile)
                 resumed.append(name)
-                log.info("tâche %s relancée après l'arrêt du serveur", name)
+                log.info(tr("tâche %s relancée après l'arrêt du serveur"), name)
             except Exception as exc:  # noqa: BLE001
-                log.error("reprise de %s impossible : %s", name, exc)
+                log.error(tr('reprise de %s impossible : %s'), name, exc)
                 marker.unlink(missing_ok=True)
         return resumed
 
@@ -149,7 +151,7 @@ class JobManager:
         détail, pour demander à l'utilisateur), « reset » (repartir de zéro) ou « keep » (même stockage)."""
         with self._lock:
             if self.running(profile.name):
-                raise JobLocked(f"la tâche « {profile.name} » tourne déjà")
+                raise JobLocked(tr('la tâche « {profile_name} » tourne déjà', profile_name=profile.name))
             reset = keep = False
             info = target_change(profile, self.journal_path(profile.name))
             if info:
@@ -158,7 +160,7 @@ class JobManager:
                 elif on_target_change == "keep" or (info["copied_files"] == 0 and info["open_uploads"] == 0):
                     keep = True
                 else:
-                    raise TargetMismatch("la source ou la destination a changé depuis le dernier lancement", info)
+                    raise TargetMismatch(tr('la source ou la destination a changé depuis le dernier lancement'), info)
             client = self.client_factory(profile) if self.client_factory else None
             job = Job(profile, self.state_dir, store=self.store, client=client)
             job.full_scan = full_scan
@@ -174,7 +176,7 @@ class JobManager:
                 try:
                     job.run(retry_failed=retry_failed, dry_run=dry_run, reset=reset, keep_target=keep)
                 except Exception as exc:  # noqa: BLE001
-                    log.exception("tâche %s", profile.name)
+                    log.exception(tr('tâche %s'), profile.name)
                     self._errors[profile.name] = str(exc)
                 finally:
                     # arrêt du service : le marqueur reste, la tâche repartira au prochain démarrage
@@ -234,7 +236,7 @@ class JobManager:
     def _require_running(self, name: str) -> Job:
         job = self._jobs.get(name)
         if job is None or not self.running(name):
-            raise KeyError(f"la tâche « {name} » ne tourne pas")
+            raise KeyError(tr('la tâche « {name} » ne tourne pas', name=name))
         return job
 
     def stop_all(self, timeout: float = 90) -> None:
@@ -541,14 +543,14 @@ class JobManager:
         """Export complet (générateur de lignes CSV), par lots : mémoire constante."""
         jp = self.journal_path(name)
         if not jp.exists():
-            yield "statut;chemin;clé S3;taille;date de modification (source);début de copie;fin de copie;durée (s);débit (o/s);sha256;essais;erreur\r\n"
+            yield tr('statut;chemin;clé S3;taille;date de modification (source);début de copie;fin de copie;durée (s);débit (o/s);sha256;essais;erreur\r\n')
             return
         j = J.Journal(jp, readonly=True)
         try:
             buf = io.StringIO()
             w = csv.writer(buf, delimiter=";")
-            w.writerow(["statut", "chemin", "clé S3", "taille", "date de modification (source)", "début de copie",
-                        "fin de copie", "durée (s)", "débit (o/s)", "sha256", "essais", "erreur"])
+            w.writerow(["statut", "chemin", tr('clé S3'), "taille", tr('date de modification (source)'), tr('début de copie'),
+                        tr('fin de copie'), tr('durée (s)'), tr('débit (o/s)'), "sha256", "essais", tr('erreur')])
             fmt = lambda t: datetime.fromtimestamp(t).isoformat(sep=" ", timespec="seconds") if t else ""  # noqa: E731
             offset = 0
             while True:
@@ -571,13 +573,13 @@ class JobManager:
     def reset(self, name: str) -> None:
         """Oublie le suivi de la tâche (journal) ; rapports et journaux d'activité sont gardés."""
         if self.running(name):
-            raise JobLocked("la tâche tourne : l'arrêter avant de réinitialiser son suivi")
+            raise JobLocked(tr("la tâche tourne : l'arrêter avant de réinitialiser son suivi"))
         base = self.journal_path(name)
         for suffix in ("", "-wal", "-shm"):
             Path(str(base) + suffix).unlink(missing_ok=True)
         self._jobs.pop(name, None)
         self._errors.pop(name, None)
-        log.info("suivi de la tâche %s réinitialisé", name)
+        log.info(tr('suivi de la tâche %s réinitialisé'), name)
 
     # ------------------------------------------------------------ fiche d'un fichier
     def _journal_for_write(self, name: str) -> tuple[J.Journal, bool]:
@@ -650,10 +652,10 @@ class JobManager:
             except TimeoutError:
                 res = {"ok": False, "path": self._source_path(profile, row.relpath), "code": "ETIMEDOUT",
                        "steps": [{"label": "Lecture", "ok": False, "code": "ETIMEDOUT",
-                                  "detail": f"aucune réponse en {CHECK_TIMEOUT:.0f} s (montage NFS bloqué ?)"}]}
+                                  "detail": tr('aucune réponse en {CHECK_TIMEOUT:.0f} s (montage NFS bloqué ?)', CHECK_TIMEOUT=CHECK_TIMEOUT)}]}
             failed = next((s for s in res["steps"] if not s["ok"]), None)
-            j.add_event(file_id, "check", "test de lecture réussi" if res["ok"] else
-                        f"test de lecture : {failed['label'].lower()} — {failed['detail']}" if failed else "échec",
+            j.add_event(file_id, "check", tr('test de lecture réussi') if res["ok"] else
+                        tr('test de lecture : {lower} — {v}', lower=failed['label'].lower(), v=failed['detail']) if failed else tr('échec'),
                         code=res.get("code"))
             res["diagnosis"] = None if res["ok"] else explain(
                 res.get("code"), failed["detail"] if failed else "", source_kind=profile.source.type,
@@ -666,7 +668,7 @@ class JobManager:
 
     def retry_file(self, name: str, file_id: int) -> None:
         if self.running(name):
-            raise JobLocked("la tâche tourne : relancer les échecs après son arrêt, ou utiliser « Relancer les échecs »")
+            raise JobLocked(tr('la tâche tourne : relancer les échecs après son arrêt, ou utiliser « Relancer les échecs »'))
         j = J.Journal(self.journal_path(name))
         try:
             j.set_status(file_id, J.PENDING)

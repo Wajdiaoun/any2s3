@@ -126,28 +126,33 @@ def test_io_error_and_blocked_directory(tmp_path, s3_endpoint, bucket, monkeypat
     src = tmp_path / "src"
     write_file(src / "a" / "b" / "abime.bin", 3000, 1)
     write_file(src / "ok.bin", 3000, 2)
-    real_pread = os.pread
-    target = {"fd": None}
-    real_open = os.open
+    # erreur d'entrée/sortie sur les descripteurs ouverts sur abime.bin, tant qu'ils sont ouverts
+    # (un numéro libéré est réutilisé par un autre fichier : il ne doit pas hériter de l'erreur)
+    real_pread, real_preadv, real_open, real_close = os.pread, os.preadv, os.open, os.close
+    broken: set[int] = set()
 
     def opening(p, flags, *a, **kw):
         fd = real_open(p, flags, *a, **kw)
         if os.fsdecode(p).endswith("abime.bin"):
-            target["fd"] = fd
+            broken.add(fd)
         return fd
 
+    def closing(fd):
+        broken.discard(fd)
+        return real_close(fd)
+
     def pread(fd, n, off):
-        if fd == target["fd"]:
+        if fd in broken:
             raise OSError(errno.EIO, "Input/output error")
         return real_pread(fd, n, off)
 
     def preadv(fd, bufs, off):
-        if fd == target["fd"]:
+        if fd in broken:
             raise OSError(errno.EIO, "Input/output error")
-        return os_preadv(fd, bufs, off)
+        return real_preadv(fd, bufs, off)
 
-    os_preadv = os.preadv
     monkeypatch.setattr(S.os, "open", opening)
+    monkeypatch.setattr(S.os, "close", closing)
     monkeypatch.setattr(S.os, "pread", pread)
     monkeypatch.setattr(S.os, "preadv", preadv)
     with _server(tmp_path) as c:

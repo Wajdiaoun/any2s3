@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import re
 
 _SIZE_RE = re.compile(r"^\s*(\d+(?:[.,]\d+)?)\s*([KMGTP]?)(i?)([BO]?)\s*$", re.IGNORECASE)
@@ -15,14 +17,14 @@ def parse_size(value: int | str) -> int:
     """'64MiB' -> 67108864, '20MB' -> 20000000, '1.5G' -> 1610612736 (sans « B », binaire).
     Unités françaises acceptées : '20Mo' = 20MB, '64Mio' = 64MiB, '500Ko', '1,5Go'."""
     if isinstance(value, bool):
-        raise ValueError(f"taille invalide : {value!r}")
+        raise ValueError(tr('taille invalide : {value!r}', value=value))
     if isinstance(value, int):
         if value < 0:
-            raise ValueError(f"taille négative : {value}")
+            raise ValueError(tr('taille négative : {value}', value=value))
         return value
     m = _SIZE_RE.match(str(value))
     if not m:
-        raise ValueError(f"taille invalide : {value!r} (exemples : 64MiB, 20MB, 20Mo, 1G)")
+        raise ValueError(tr('taille invalide : {value!r} (exemples : 64MiB, 20MB, 20Mo, 1G)', value=value))
     number, prefix, binary, byte = m.groups()
     number = number.replace(",", ".")
     prefix = prefix.upper()
@@ -56,7 +58,7 @@ def parse_duration(value: int | float | str) -> float:
         return float(text)
     parts = _DURATION_RE.findall(text)
     if not parts or "".join(n + u for n, u in parts).lower() != text.replace(" ", "").lower():
-        raise ValueError(f"durée invalide : {value!r} (exemples : 30s, 15m, 1h30m)")
+        raise ValueError(tr('durée invalide : {value!r} (exemples : 30s, 15m, 1h30m)', value=value))
     return sum(float(n) * _DURATION_UNITS[u.lower()] for n, u in parts)
 
 
@@ -71,7 +73,7 @@ def human_size(n: float) -> str:
 
 def human_rate(bps: float | None) -> str:
     if bps is None:
-        return "illimité"
+        return tr('illimité')
     if bps == 0:
         return "pause"
     return human_size(bps) + "/s"
@@ -103,5 +105,4 @@ def rate_problem(value) -> str | None:
     rate = parse_rate(value)
     if rate is None or rate == 0 or rate >= MIN_RATE:
         return None
-    return (f"« {value} » = {rate:g} octet(s) par seconde : beaucoup trop lent (unité oubliée ?). "
-            "Écrire par exemple 20MB/s, 20Mo/s ou 500KB/s ; vide = illimité, pause = arrêt")
+    return (tr('« {value} » = {rate:g} octet(s) par seconde : beaucoup trop lent (unité oubliée ?). Écrire par exemple 20MB/s, 20Mo/s ou 500KB/s ; vide = illimité, pause = arrêt', value=value, rate=rate))

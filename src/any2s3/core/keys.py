@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import fnmatch
 import os
 
@@ -28,14 +30,14 @@ def relpath_to_key(relpath: bytes, prefix: str) -> str:
         text = relpath.decode("utf-8")
     except UnicodeDecodeError as exc:
         shown = display_path(relpath)
-        raise KeyError_(f"nom de fichier non UTF-8 : {shown}") from exc
+        raise KeyError_(tr('nom de fichier non UTF-8 : {shown}', shown=shown)) from exc
     if os.sep != "/":
         text = text.replace(os.sep, "/")
     if any(ord(c) < 32 or ord(c) == 127 for c in text):
-        raise KeyError_("nom de fichier contenant des caractères de contrôle")
+        raise KeyError_(tr('nom de fichier contenant des caractères de contrôle'))
     key = prefix + text
     if len(key.encode("utf-8")) > MAX_KEY_BYTES:
-        raise KeyError_(f"clé S3 de plus de {MAX_KEY_BYTES} octets ({len(key.encode('utf-8'))})")
+        raise KeyError_(tr('clé S3 de plus de {MAX_KEY_BYTES} octets ({len})', MAX_KEY_BYTES=MAX_KEY_BYTES, len=len(key.encode('utf-8'))))
     return key
 
 

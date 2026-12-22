@@ -14,6 +14,8 @@ Garanties :
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import base64
 import errno as _errno
 import hashlib
@@ -225,13 +227,11 @@ class Stats:
 def plan_part_size(size: int, cfg: TransferConfig) -> int:
     """Taille de part : celle du profil, agrandie pour tenir en max_parts parts (multiple de 1 Mio)."""
     if size > cfg.max_object_size:
-        raise TooLarge(f"fichier de {size} octets : dépasse la taille maximale d'un objet "
-                       f"({cfg.max_object_size} octets, réglage copy.max_object_size)")
+        raise TooLarge(tr("fichier de {size} octets : dépasse la taille maximale d'un objet ({cfg_max_object_size} octets, réglage copy.max_object_size)", size=size, cfg_max_object_size=cfg.max_object_size))
     part = max(cfg.part_size, -(-size // cfg.max_parts))
     part = -(-part // MIB) * MIB
     if part > cfg.max_part_size:
-        raise TooLarge(f"fichier de {size} octets : il faudrait des parts de {part} octets, au-delà de "
-                       f"copy.max_part_size ({cfg.max_part_size})")
+        raise TooLarge(tr('fichier de {size} octets : il faudrait des parts de {part} octets, au-delà de copy.max_part_size ({cfg_max_part_size})', size=size, part=part, cfg_max_part_size=cfg.max_part_size))
     return part
 
 
@@ -349,7 +349,7 @@ class Uploader:
                     raise
                 attempt += 1
                 delay = min(60.0, (2 ** attempt)) * (0.5 + random.random() / 2)
-                log.warning("%s : %s — nouvel essai %d/%d dans %.0fs", what, describe(exc), attempt,
+                log.warning(tr('%s : %s — nouvel essai %d/%d dans %.0fs'), what, describe(exc), attempt,
                             self.cfg.retries, delay)
                 fid = getattr(self._tl, "fid", None)
                 if fid is not None:
@@ -379,7 +379,7 @@ class Uploader:
             # en cours d'envoi multipart : on garde l'upload, il reprendra à la part manquante
             self.j.set_status(row.id, J.IN_PROGRESS if self.j.get_upload(row.id) else J.PENDING, None)
             cause = exc.__cause__ if exc is not None and exc.__cause__ is not None else exc
-            self.j.add_event(row.id, "requeued", "remis en file pendant une coupure"
+            self.j.add_event(row.id, "requeued", tr('remis en file pendant une coupure')
                              + (f" ({describe(cause)})" if cause is not None and not isinstance(cause, Requeued) else ""),
                              code=error_code(cause) if cause is not None and not isinstance(cause, Requeued) else None,
                              step=self._step_of(row.id))
@@ -389,14 +389,14 @@ class Uploader:
         try:
             status = self._upload(row, path)
             if status == J.DONE and row.attempts:
-                self.j.add_event(row.id, "ok", f"copié après {row.attempts} échec(s)")
+                self.j.add_event(row.id, "ok", tr('copié après {row_attempts} échec(s)', row_attempts=row.attempts))
             with self.stats._lock:
                 self.stats.net_failures_in_a_row = 0
             secs = max(time.time() - t0, 1e-6)
             if status == J.DONE:
-                files_log.info("copié : %s (%s en %.1f s, %s/s)", name, _hs(row.size), secs, _hs(row.size / secs))
+                files_log.info(tr('copié : %s (%s en %.1f s, %s/s)'), name, _hs(row.size), secs, _hs(row.size / secs))
             else:
-                files_log.info("identique sur S3, non renvoyé : %s (%s)", name, _hs(row.size))
+                files_log.info(tr('identique sur S3, non renvoyé : %s (%s)'), name, _hs(row.size))
             return status
         except Interrupted:
             raise
@@ -406,13 +406,13 @@ class Uploader:
             return failed(str(exc), exc)
         except UploadLost as exc:
             self.j.drop_upload(row.id)
-            return failed(f"upload multipart perdu côté S3, à reprendre : {exc}", exc)
+            return failed(tr('upload multipart perdu côté S3, à reprendre : {exc}', exc=exc), exc)
         except OSError as exc:
             if isinstance(exc, (ConnectionError, TimeoutError)):
                 if self.outage_check("s3", exc):
                     return requeue(exc)
                 self.stats.add(net_failures_in_a_row=1)
-                return failed(f"réseau : {describe(exc)}", exc)
+                return failed(tr('réseau : {describe}', describe=describe(exc)), exc)
             if self.outage_check("source", exc):
                 return requeue(exc)
             return failed(f"lecture source : {exc.strerror or exc}", exc)
@@ -459,7 +459,7 @@ class Uploader:
                 self.stats.add(files_skipped=1, bytes_done=row.size)
                 return J.SKIPPED
             if verdict == "different" and cfg.overwrite == "never":
-                raise TransferError("l'objet existe déjà sur S3 avec un contenu différent (overwrite: never)")
+                raise TransferError(tr("l'objet existe déjà sur S3 avec un contenu différent (overwrite: never)"))
 
         self.j.set_status(row.id, J.IN_PROGRESS, None, started=t0)
         if row.size < cfg.multipart_threshold:
@@ -541,7 +541,7 @@ class Uploader:
             self.budget.release(row.size)
         etag = _etag(resp.get("ETag"))
         if self.cfg.check_etag and _is_plain_md5(etag) and etag != md5:
-            raise TransferError(f"ETag renvoyé par S3 ({etag}) différent du MD5 envoyé ({md5})")
+            raise TransferError(tr('ETag renvoyé par S3 ({etag}) différent du MD5 envoyé ({md5})', etag=etag, md5=md5))
         return sha256, etag
 
     # ------------------------------------------------------------------ multipart
@@ -560,7 +560,7 @@ class Uploader:
                     raise Interrupted()
                 b = h.pread(min(READ_CHUNK, length - done), offset + done)
                 if not b:
-                    raise SourceChanged("fichier source raccourci pendant la lecture")
+                    raise SourceChanged(tr('fichier source raccourci pendant la lecture'))
                 sha.update(b)
                 m.update(b)
                 done += len(b)
@@ -603,7 +603,7 @@ class Uploader:
             version = self.j.get_meta(f"srcver:{row.id}")
             if (upload.size, upload.mtime_ns, upload.part_size) != (row.size, row.mtime_ns, part_size) or \
                     (need_sha and not row.sha256) or (h.version is not None and version != h.version):
-                log.info("%s : upload précédent obsolète, recommencé", row.key)
+                log.info(tr('%s : upload précédent obsolète, recommencé'), row.key)
                 self._abort(row.key, upload.upload_id)
                 self.j.drop_upload(row.id)
                 upload = None
@@ -611,7 +611,7 @@ class Uploader:
                 try:
                     server = self._server_parts(row.key, upload.upload_id)
                 except UploadLost:
-                    log.info("%s : upload précédent introuvable côté S3, recommencé", row.key)
+                    log.info(tr('%s : upload précédent introuvable côté S3, recommencé'), row.key)
                     self.j.drop_upload(row.id)
                     upload = None
                 else:
@@ -620,7 +620,7 @@ class Uploader:
                             done[n] = (size, md5, etag)
                     resumed = sum(s for s, _, _ in done.values())
                     if done:
-                        log.info("%s : reprise, %d/%d parts déjà envoyées", row.key, len(done), n_parts)
+                        log.info(tr('%s : reprise, %d/%d parts déjà envoyées'), row.key, len(done), n_parts)
                     self.stats.add(bytes_resumed=resumed)
                     self.stats.file_progress(row.id, resumed)
 
@@ -669,12 +669,12 @@ class Uploader:
                     while pos < length:
                         b = h.pread(min(READ_CHUNK, length - pos), offset + pos)
                         if not b:
-                            raise SourceChanged("fichier source raccourci pendant la lecture")
+                            raise SourceChanged(tr('fichier source raccourci pendant la lecture'))
                         m.update(b)
                         pos += len(b)
                     md5 = m.hexdigest()
                 if planned and planned.get(n, (None, None))[1] != md5:
-                    raise SourceChanged(f"part {n} relue différemment pendant l'envoi : fichier modifié")
+                    raise SourceChanged(tr("part {n} relue différemment pendant l'envoi : fichier modifié", n=n))
 
                 def send():
                     if data is not None:
@@ -695,11 +695,11 @@ class Uploader:
                     self.budget.release(length)
             etag = _etag(resp.get("ETag"))
             if self.cfg.check_etag and _is_plain_md5(etag) and etag != md5:
-                raise TransferError(f"part {n} : ETag renvoyé ({etag}) différent du MD5 envoyé ({md5})")
+                raise TransferError(tr('part {n} : ETag renvoyé ({etag}) différent du MD5 envoyé ({md5})', n=n, etag=etag, md5=md5))
             self.j.part_done(row.id, n, length, md5, etag)
             self.stats.file_progress(row.id, length)
             self.stats.part_finished(row.id)
-            log.debug("%s : part %d/%d confirmée (%s)", row.key, n, n_parts, _hs(length))
+            log.debug(tr('%s : part %d/%d confirmée (%s)'), row.key, n, n_parts, _hs(length))
 
         futures = [self._parts_pool.submit(send_part, n) for n in todo]
         finished, not_done = wait(futures, return_when=FIRST_EXCEPTION)
@@ -747,7 +747,7 @@ class Uploader:
                 raise
         self.j.drop_upload(row.id)
         if self.cfg.check_etag and "-" in etag and etag != expected:
-            raise TransferError(f"ETag final ({etag}) différent de l'ETag attendu ({expected}) : objet incohérent")
+            raise TransferError(tr("ETag final ({etag}) différent de l'ETag attendu ({expected}) : objet incohérent", etag=etag, expected=expected))
         return sha256, etag
 
     # ------------------------------------------------------------------ vérification
@@ -758,13 +758,13 @@ class Uploader:
         self.stats.step(row.id, "verify", total=row.size if mode == "download" else 0)
         head = self._head(row.key)
         if head is None:
-            raise TransferError("vérification : objet introuvable après l'envoi")
+            raise TransferError(tr("vérification : objet introuvable après l'envoi"))
         if head.get("ContentLength") != row.size:
-            raise TransferError(f"vérification : taille {head.get('ContentLength')} sur S3, {row.size} attendue")
+            raise TransferError(tr('vérification : taille {get} sur S3, {row_size} attendue', get=head.get('ContentLength'), row_size=row.size))
         if mode in ("sha256", "download"):
             meta = {k.lower(): v for k, v in (head.get("Metadata") or {}).items()}
             if meta.get("sha256") != sha256:
-                raise TransferError("vérification : x-amz-meta-sha256 absent ou différent")
+                raise TransferError(tr('vérification : x-amz-meta-sha256 absent ou différent'))
         if mode == "download":
             h = hashlib.sha256()
             resp = self._call(f"GET {row.key}", self.s3.get_object, Bucket=self.bucket, Key=row.key)
@@ -778,4 +778,4 @@ class Uploader:
             finally:
                 body.close()
             if h.hexdigest() != sha256:
-                raise TransferError("vérification : le contenu relu sur S3 ne correspond pas au SHA-256 source")
+                raise TransferError(tr('vérification : le contenu relu sur S3 ne correspond pas au SHA-256 source'))

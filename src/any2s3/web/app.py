@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import tr
+
 import logging
 import os
 import threading
@@ -110,7 +112,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     async def csrf_and_headers(request: Request, call_next):
         if request.url.path.startswith("/api/") and request.method not in ("GET", "HEAD", "OPTIONS"):
             if request.headers.get(CSRF_HEADER) not in CSRF_VALUES:
-                return JSONResponse({"detail": "en-tête X-Requested-With manquant"}, status_code=403)
+                return JSONResponse({"detail": tr('en-tête X-Requested-With manquant')}, status_code=403)
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -126,13 +128,13 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         token = request.cookies.get(COOKIE)
         user = db.session_user(token) if token else None
         if user is None:
-            raise HTTPException(401, "non connecté")
+            raise HTTPException(401, tr('non connecté'))
         return user
 
     def need(role: str):
         def dep(user: User = Depends(current_user)) -> User:
             if not user.can(role):
-                raise HTTPException(403, f"droit insuffisant (rôle {role} requis)")
+                raise HTTPException(403, tr('droit insuffisant (rôle {role} requis)', role=role))
             return user
         return dep
 
@@ -142,9 +144,9 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         try:
             return profiles.get(name)
         except KeyError:
-            raise HTTPException(404, f"profil inconnu : {name}")
+            raise HTTPException(404, tr('profil inconnu : {name}', name=name))
         except (ValueError, ValidationError) as exc:
-            raise HTTPException(422, f"profil illisible : {exc}")
+            raise HTTPException(422, tr('profil illisible : {exc}', exc=exc))
 
     # ------------------------------------------------------------ authentification
     @app.post("/api/auth/login")
@@ -156,7 +158,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             raise HTTPException(429, str(exc))
         if user is None:
             db.audit(body.username, "login_failed", detail={"ip": request.client.host if request.client else None})
-            raise HTTPException(401, "identifiant ou mot de passe incorrect")
+            raise HTTPException(401, tr('identifiant ou mot de passe incorrect'))
         token = db.create_session(user.username, cfg.session_hours)
         response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=cfg.secure_cookies,
                             max_age=int(cfg.session_hours * 3600), path="/")
@@ -236,9 +238,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             except Exception:  # noqa: BLE001
                 live = False
             if not live:
-                raise HTTPException(409, "la tâche de ce profil tourne : pendant la copie, seuls le débit et le "
-                                         "planning peuvent changer (appliqués tout de suite) ; l'arrêter pour "
-                                         "modifier le reste du profil")
+                raise HTTPException(409, tr("la tâche de ce profil tourne : pendant la copie, seuls le débit et le planning peuvent changer (appliqués tout de suite) ; l'arrêter pour modifier le reste du profil"))
             applied = jobs.apply_live(name, p)
         existed = name in profiles.names()
         profiles.save(p)
@@ -262,11 +262,11 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     @app.delete("/api/profiles/{name}")
     def delete_profile(name: str, user: User = Depends(operator)):
         if jobs.running(name):
-            raise HTTPException(409, "la tâche de ce profil tourne")
+            raise HTTPException(409, tr('la tâche de ce profil tourne'))
         try:
             profiles.delete(name)
         except KeyError:
-            raise HTTPException(404, f"profil inconnu : {name}")
+            raise HTTPException(404, tr('profil inconnu : {name}', name=name))
         db.audit(user.username, "profile_delete", name)
         return {"ok": True}
 
@@ -275,15 +275,15 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         try:
             data = yaml.safe_load(body.yaml)
         except yaml.YAMLError as exc:
-            raise HTTPException(422, f"YAML invalide : {exc}")
+            raise HTTPException(422, tr('YAML invalide : {exc}', exc=exc))
         if not isinstance(data, dict):
-            raise HTTPException(422, "le profil doit être un objet YAML")
+            raise HTTPException(422, tr('le profil doit être un objet YAML'))
         try:
             p = Profile.model_validate(data)
         except ValidationError as exc:
             raise HTTPException(422, _validation_detail(exc))
         if p.name in profiles.names() and not body.overwrite:
-            raise HTTPException(409, f"un profil « {p.name} » existe déjà")
+            raise HTTPException(409, tr('un profil « {p_name} » existe déjà', p_name=p.name))
         profiles.save(p)
         db.audit(user.username, "profile_import", p.name)
         return p.model_dump(by_alias=True, exclude_none=True)
@@ -320,7 +320,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def test_state(tid: str, user: User = Depends(operator)):
         probe = tests.get(tid)
         if probe is None:
-            raise HTTPException(404, "test inconnu ou expiré")
+            raise HTTPException(404, tr('test inconnu ou expiré'))
         return {"id": tid, "profile": probe.profile.name, **probe.snapshot()}
 
     @app.post("/api/schedule/simulate")
@@ -391,7 +391,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             return None
         out = tuple(x for x in status.split(",") if x)
         if any(x not in FILE_STATUSES for x in out):
-            raise HTTPException(422, "statut inconnu")
+            raise HTTPException(422, tr('statut inconnu'))
         return out
 
     @app.get("/api/jobs/{name}/files")
@@ -405,7 +405,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         get_profile(name)
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         return StreamingResponse(jobs.files_csv(name, _statuses(status), q[:200]), media_type="text/csv; charset=utf-8",
-                                 headers={"Content-Disposition": f'attachment; filename="{name}-fichiers-{stamp}.csv"'})
+                                 headers={"Content-Disposition": tr('attachment; filename="{name}-fichiers-{stamp}.csv"', name=name, stamp=stamp)})
 
     @app.get("/api/jobs/{name}/runs")
     def job_runs(name: str, user: User = Depends(viewer)):
@@ -415,7 +415,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_run(name: str, run_id: str, user: User = Depends(viewer)):
         r = jobs.run_detail(name, run_id)
         if r is None:
-            raise HTTPException(404, "lancement inconnu")
+            raise HTTPException(404, tr('lancement inconnu'))
         return r
 
     @app.get("/api/jobs/{name}/log")
@@ -428,7 +428,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_log_download(name: str, run: str, user: User = Depends(viewer)):
         files = jobs.log_path_list(name, run)
         if not files:
-            raise HTTPException(404, "journal introuvable")
+            raise HTTPException(404, tr('journal introuvable'))
 
         def stream():
             import gzip
@@ -462,14 +462,14 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_file(name: str, file_id: int, user: User = Depends(viewer)):
         d = jobs.file_detail(get_profile(name), file_id)
         if d is None:
-            raise HTTPException(404, "fichier inconnu dans le suivi de cette tâche")
+            raise HTTPException(404, tr('fichier inconnu dans le suivi de cette tâche'))
         return d
 
     @app.post("/api/jobs/{name}/files/{file_id}/check")
     def job_file_check(name: str, file_id: int, user: User = Depends(operator)):
         p = get_profile(name)
         if jobs.file_detail(p, file_id) is None:
-            raise HTTPException(404, "fichier inconnu dans le suivi de cette tâche")
+            raise HTTPException(404, tr('fichier inconnu dans le suivi de cette tâche'))
         res = jobs.check_file(p, file_id)
         db.audit(user.username, "file_check", name, {"file_id": file_id, "ok": res["ok"]})
         return res
@@ -491,7 +491,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     @app.put("/api/secrets/{name}")
     def set_secret(name: str, body: SecretIn, user: User = Depends(admin)):
         if not name or not all(c.isalnum() or c in "._-" for c in name):
-            raise HTTPException(422, "nom de secret invalide")
+            raise HTTPException(422, tr('nom de secret invalide'))
         if body.kind == "s3":
             if not body.access_key or not body.secret_key:
                 raise HTTPException(422, "access_key et secret_key requis")
@@ -509,7 +509,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         try:
             secrets_store.delete(name)
         except (KeyError, FileNotFoundError):
-            raise HTTPException(404, "secret inconnu")
+            raise HTTPException(404, tr('secret inconnu'))
         db.audit(user.username, "secret_delete", name)
         return {"ok": True}
 
@@ -530,11 +530,11 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     @app.put("/api/users/{username}")
     def update_user(username: str, body: UserUpdate, user: User = Depends(admin)):
         if body.role and body.role != "admin" and username == user.username and db.count_admins() <= 1:
-            raise HTTPException(409, "impossible de retirer le dernier administrateur")
+            raise HTTPException(409, tr('impossible de retirer le dernier administrateur'))
         try:
             db.update_user(username, password=body.password, role=body.role)
         except KeyError:
-            raise HTTPException(404, "utilisateur inconnu")
+            raise HTTPException(404, tr('utilisateur inconnu'))
         except ValueError as exc:
             raise HTTPException(422, str(exc))
         db.audit(user.username, "user_update", username, {"role": body.role, "password": bool(body.password)})
@@ -543,11 +543,11 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     @app.delete("/api/users/{username}")
     def delete_user(username: str, user: User = Depends(admin)):
         if username == user.username:
-            raise HTTPException(409, "impossible de supprimer son propre compte")
+            raise HTTPException(409, tr('impossible de supprimer son propre compte'))
         try:
             db.delete_user(username)
         except KeyError:
-            raise HTTPException(404, "utilisateur inconnu")
+            raise HTTPException(404, tr('utilisateur inconnu'))
         db.audit(user.username, "user_delete", username)
         return {"ok": True}
 
@@ -563,11 +563,11 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             return {"path": "", "parent": None, "dirs": [{"name": r, "path": r} for r in roots]}
         real = os.path.realpath(path)
         if not any(real == r or real.startswith(r.rstrip("/") + "/") for r in roots):
-            raise HTTPException(403, "chemin hors des racines autorisées (browse_roots dans server.yaml)")
+            raise HTTPException(403, tr('chemin hors des racines autorisées (browse_roots dans server.yaml)'))
         try:
             entries = sorted((e for e in os.scandir(real) if e.is_dir(follow_symlinks=False)), key=lambda e: e.name)
         except OSError as exc:
-            raise HTTPException(422, f"lecture impossible : {exc.strerror}")
+            raise HTTPException(422, tr('lecture impossible : {exc_strerror}', exc_strerror=exc.strerror))
         parent = os.path.dirname(real) if real not in roots else ""
         return {"path": real, "parent": parent,
                 "dirs": [{"name": e.name, "path": os.path.join(real, e.name)} for e in entries[:2000]]}
@@ -587,6 +587,6 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     else:
         @app.get("/", include_in_schema=False)
         def no_ui():
-            return PlainTextResponse("Interface non construite : lancer « npm run build » dans web/. API : /api/docs")
+            return PlainTextResponse(tr('Interface non construite : lancer « npm run build » dans web/. API : /api/docs'))
 
     return app
