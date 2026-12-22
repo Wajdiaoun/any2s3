@@ -291,7 +291,7 @@ def test_pause_resume_stop_from_ui(live_server):
         # le fichier interrompu en plein envoi fait partie de ce qui reste
         # (les 30 petits fichiers sont copiés avant ou non, selon l'ordre du système de fichiers)
         total = page.get_by_label("Cumul")
-        pw.expect(total).to_contain_text(re.compile(r"Restants\s*\d+ \(49(,1)? Mio\)"))
+        pw.expect(total).to_contain_text(re.compile(r"Restants\s*\d+\s\(49(,1)?\sMio\)"))
         copied, left = (int(re.search(rf"{k}\s*(\d+)", total.inner_text()).group(1)) for k in (r"\(tous lancements\)", "Restants"))
         assert copied + left == 32, total.inner_text()
         shot(page, "08c-arret-reprenable")
