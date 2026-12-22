@@ -405,3 +405,24 @@ def test_rate_limiter_accuracy_and_pause_in_flight():
     th.join(3)
     assert not th.is_alive() and res["t"] - t1 < 1.0
     assert lim.paused
+
+
+def test_pause_never_speeds_up_uploads_in_progress():
+    """Une pause pendant l'envoi d'une part : la part se termine au débit fixé, elle ne part pas à fond."""
+    lim = RateLimiter(1 * MiB)
+    data = b"x" * (2 * MiB)
+    reader = ThrottledReader(lim, data=data)
+    got = len(reader.read(64 * 1024))
+    lim.set_rate(0)
+    t0 = time.monotonic()
+    while chunk := reader.read(-1):
+        got += len(chunk)
+    dt = time.monotonic() - t0
+    assert got == len(data)
+    assert 1.2 < dt < 3.5, dt
+    # sans limite avant la pause : rien à respecter, l'envoi se termine tout de suite
+    lim = RateLimiter(None)
+    lim.set_rate(0)
+    t0 = time.monotonic()
+    assert len(ThrottledReader(lim, data=data).read(-1)) == len(data)
+    assert time.monotonic() - t0 < 0.5

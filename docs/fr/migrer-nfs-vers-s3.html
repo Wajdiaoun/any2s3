@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Migrer des fichiers NFS vers S3, étape par étape | any2s3</title>
+<meta name="description" content="Déplacer un partage NFS vers un bucket S3 : montage en lecture seule, test de connexion, simulation, limite de débit, échecs, dernière passe et bascule.">
+<link rel="canonical" href="https://wajdiaoun.github.io/any2s3/fr/migrer-nfs-vers-s3.html">
+<link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html">
+<link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/migrer-nfs-vers-s3.html">
+<link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="any2s3">
+<meta property="og:title" content="Migrer des fichiers NFS vers S3, étape par étape | any2s3">
+<meta property="og:description" content="Déplacer un partage NFS vers un bucket S3 : montage en lecture seule, test de connexion, simulation, limite de débit, échecs, dernière passe et bascule.">
+<meta property="og:url" content="https://wajdiaoun.github.io/any2s3/fr/migrer-nfs-vers-s3.html">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "fr", "url": "https://wajdiaoun.github.io/any2s3/fr/migrer-nfs-vers-s3.html", "description": "Déplacer un partage NFS vers un bucket S3 : montage en lecture seule, test de connexion, simulation, limite de débit, échecs, dernière passe et bascule.", "@type": "TechArticle", "headline": "Migrer des fichiers NFS vers S3, étape par étape | any2s3", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "author": {"@type": "Person", "name": "Wajdiaoun", "url": "https://github.com/Wajdiaoun"}}</script>
+</head>
+<body>
+<a class="skip" href="#content">Aller au contenu</a>
+<header><div class="bar"><a class="brand" href="./"><img src="../images/logo.svg" alt="" width="30" height="30">any2s3</a>
+<nav><a href="migrer-nfs-vers-s3.html" aria-current=page>Guide</a><a href="cas-de-test.html">Cas de test</a><a href="outils-nfs-vers-s3.html">Comparatif</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="../migrate-nfs-to-s3.html" hreflang="en" lang="en">English</a></nav></div></header>
+<main id="content" class="guide">
+<h1 id="migrer-des-fichiers-nfs-vers-un-stockage-s3">Migrer des fichiers NFS vers un stockage S3</h1>
+<p>Ce guide déplace un partage NFS vers un bucket S3 (Scality, MinIO, Ceph, AWS…) avec any2s3, depuis un serveur RHEL 9 ou Rocky Linux 9 qui monte le partage. Les mêmes étapes valent pour un partage SMB/CIFS monté ou un répertoire local. Pour une migration d'un bucket à un autre, seule l'étape 3 change.</p>
+<h2 id="1-monter-le-partage-en-lecture-seule">1. Monter le partage en lecture seule</h2>
+<pre><code class="language-bash">sudo dnf install -y nfs-utils
+sudo mkdir -p /mnt/projets
+sudo mount -t nfs -o ro,hard nas.exemple.local:/projets /mnt/projets
+</code></pre>
+<p>any2s3 ne supprime et ne modifie jamais la source. Le montage en lecture seule le garantit aussi au niveau du système. Ajouter le montage à <code>/etc/fstab</code> pour qu'il revienne après un redémarrage : la copie reprend alors seule.</p>
+<h2 id="2-installer-any2s3">2. Installer any2s3</h2>
+<p>Télécharger le RPM de la <a href="https://github.com/Wajdiaoun/any2s3/releases/latest">dernière version</a>, puis :</p>
+<pre><code class="language-bash">sudo dnf install ./any2s3-*.el9.x86_64.rpm
+sudo any2s3 user add admin --role admin
+sudo systemctl enable --now any2s3
+</code></pre>
+<p>L'interface écoute sur <code>http://127.0.0.1:8080</code>. Le <a href="https://github.com/Wajdiaoun/any2s3/blob/main/README.fr.md#interface-web">README</a> explique comment la publier en HTTPS avec nginx.</p>
+<p>Le compte <code>any2s3</code> doit pouvoir lire les fichiers. En NFS, les droits sont vérifiés par le serveur NFS : le plus simple est souvent un groupe qui a déjà accès en lecture.</p>
+<h2 id="3-creer-le-profil-et-tester-la-connexion">3. Créer le profil et tester la connexion</h2>
+<p>Dans l'interface, enregistrer les clés S3 dans <strong>Administration › Secrets</strong>, puis cliquer sur <strong>Nouvelle tâche</strong> : répertoire source, endpoint S3, bucket, préfixe. Derrière un proxy d'entreprise ou avec une autorité de certification interne, remplir la section 3 (réseau) et le certificat de CA.</p>
+<p>Cliquer sur <strong>Tester</strong>. Chaque étape (DNS, port TCP, TLS, identifiants, lecture, écriture, envoi en plusieurs parties) répond en quelques secondes, avec un conseil en cas d'échec. Le test écrit un petit objet, le vérifie, puis le supprime.</p>
+<h2 id="4-simuler">4. Simuler</h2>
+<p><strong>Simuler</strong> parcourt la source sans rien envoyer : nombre de fichiers, volume, et éléments qui ne peuvent pas être stockés sur S3 (fichiers spéciaux, noms invalides).</p>
+<h2 id="5-limiter-le-debit-en-journee">5. Limiter le débit en journée</h2>
+<p>Dans <strong>Planning</strong>, dessiner les heures de bureau et fixer une limite, par exemple <code>20MB/s</code>, ou une pause complète. Hors de ces plages, la copie tourne au débit du profil. Le planning se modifie pendant la copie.</p>
+<h2 id="6-lancer-la-premiere-copie">6. Lancer la première copie</h2>
+<p>Cliquer sur <strong>Lancer</strong>. La page de la tâche montre le débit, les fichiers en cours, la fin estimée, et ce qui limite la copie : source, réseau, S3 ou limite de débit. Une coupure du NFS, une coupure du S3 ou un redémarrage du serveur n'oblige pas à recommencer : la copie reprend à la partie près.</p>
+<h2 id="7-traiter-les-echecs">7. Traiter les échecs</h2>
+<p>L'onglet <strong>Fichiers</strong>, filtre <strong>En échec</strong>, liste les fichiers non copiés. Chacun a une fiche avec la cause et la commande à lancer, souvent un droit de lecture manquant. Utiliser ensuite <strong>Relancer les échecs</strong>.</p>
+<h2 id="8-derniere-passe-et-bascule">8. Dernière passe et bascule</h2>
+<ol>
+<li>Arrêter les écritures sur le partage (fenêtre de maintenance, export en lecture seule).</li>
+<li>Relancer la tâche : seuls les fichiers nouveaux ou modifiés sont envoyés.</li>
+<li>Vérifier que la tâche a 0 échec et 0 fichier restant, puis enregistrer le <strong>Rapport</strong> en PDF.</li>
+<li>Faire pointer les applications vers le S3. Garder le partage NFS en lecture seule quelque temps avant de le supprimer.</li>
+</ol>
+<h2 id="ce-que-s3-ne-conserve-pas">Ce que S3 ne conserve pas</h2>
+<ul>
+<li>S3 date chaque objet du jour de son envoi. La date de modification d'origine est gardée dans les métadonnées de l'objet (<code>x-amz-meta-mtime</code>), au format de rclone.</li>
+<li>Le propriétaire et les droits sont gardés en métadonnées ; S3 ne les applique pas. Les ACL NFSv4 et SMB ne sont pas copiées. Les droits d'accès sont à redéfinir avec les politiques du bucket.</li>
+<li>Les liens et les fichiers spéciaux ne sont pas copiés tels quels. Ils sont signalés.</li>
+</ul>
+<h2 id="choisir-un-autre-outil">Choisir un autre outil</h2>
+<p>any2s3 tourne sur un seul serveur. Pour des milliards de fichiers, ou des ACL SMB à préserver, un produit commercial convient mieux : voir le <a href="outils-nfs-vers-s3.html">comparatif</a>.</p>
+</main>
+<footer>Licence MIT. Code source, versions et signalements sur <a href="https://github.com/Wajdiaoun/any2s3">GitHub</a>.</footer>
+</body>
+</html>

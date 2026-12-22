@@ -201,6 +201,8 @@ export function ConfirmButton({ label, confirm, onConfirm, className = "btn dang
   return <button className={className} onClick={() => window.confirm(confirm) && onConfirm()}>{label}</button>;
 }
 
-export function fmtCounts(c: { files: number; bytes: number } | undefined): string {
-  return c ? `${c.files.toLocaleString(LOCALE)} (${size(c.bytes)})` : "0";
+/** « 32 (49,1 Mio) », en additionnant les états donnés (ceux qui sont absents comptent pour zéro). */
+export function fmtCounts(...counts: ({ files: number; bytes: number } | undefined)[]): string {
+  const files = counts.reduce((a, c) => a + (c?.files || 0), 0);
+  return files ? `${files.toLocaleString(LOCALE)} (${size(counts.reduce((a, c) => a + (c?.bytes || 0), 0))})` : "0";
 }

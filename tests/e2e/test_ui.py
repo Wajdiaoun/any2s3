@@ -239,6 +239,8 @@ def test_full_journey(live_server, s3):
 def test_pause_resume_stop_from_ui(live_server):
 
     base, src, endpoint, bucket = live_server
+    # assez long à 1 Mio/s pour que la copie soit encore en cours au moment de l'arrêt, même sur une machine lente
+    write_file(src / "archive.bin", 40 * 1024 * 1024, 11)
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
         page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="fr-FR")
@@ -269,10 +271,14 @@ def test_pause_resume_stop_from_ui(live_server):
         page.goto(f"{base}/jobs/lent")
         page.get_by_role("button", name="Pause").click()
         pw.expect(page.locator(".status").first).to_have_text("En pause")
+        shot(page, "08b-pause")
         page.get_by_role("button", name="Reprendre").click()
         pw.expect(page.locator(".status").first).to_have_text("Bridée")
         page.get_by_role("button", name="Arrêter").click()
         pw.expect(page.locator(".status").first).to_have_text("Interrompue", timeout=30000)
+        # le fichier interrompu en plein envoi fait partie de ce qui reste
+        pw.expect(page.get_by_label("Cumul")).to_contain_text("32 (49,1 Mio)")
+        shot(page, "08c-arret-reprenable")
         browser.close()
 
 
@@ -481,6 +487,7 @@ def test_english_interface_and_language_choice(live_server):
         page.get_by_label("Password").fill("wrong-password")
         page.get_by_role("button", name="Sign in").click()
         pw.expect(page.get_by_role("alert")).to_have_text("wrong user name or password")
+        shot(page, "en-00-wrong-password")
         page.get_by_label("Password").fill(PWD)
         page.get_by_role("button", name="Sign in").click()
         pw.expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
@@ -510,6 +517,7 @@ def test_english_interface_and_language_choice(live_server):
         page.get_by_role("button", name="Test").click()
         pw.expect(page.get_by_text("All set", exact=False)).to_be_visible(timeout=20000)
         pw.expect(page.locator("ul.probe")).to_contain_text("Bucket access (read)")
+        shot(page, "en-01-profile-test")
         _no_french(page, "profile test")
         assert page.request.get(f"{base}/api/profiles/docs").json()["logs"]["lang"] == "en"
 
@@ -526,6 +534,7 @@ def test_english_interface_and_language_choice(live_server):
         page.get_by_role("button", name="video.bin").click()
         pw.expect(page.get_by_role("dialog")).to_contain_text("File sheet")
         _no_french(page, "file sheet")
+        shot(page, "en-02-file-sheet")
         page.get_by_role("dialog").get_by_role("button", name="Close").first.click()
         page.get_by_role("tab", name="Activity log").click()
         pw.expect(page.locator(".logview")).to_contain_text("end: finished", timeout=10000)
@@ -622,6 +631,7 @@ def test_supervision_screens(live_server, s3, tmp_path):
         page.get_by_role("button", name="Lancer").click()
         # en direct : la limite de débit est désignée pendant la copie, pas seulement à la fin
         pw.expect(page.get_by_text("La limite de débit freine la copie")).to_be_visible(timeout=15000)
+        shot(page, "34-frein-en-direct")
         pw.expect(page.locator(".status").first).to_have_text("Terminée", timeout=60000)
         total = sum(o["Size"] for o in s3.list_objects_v2(Bucket=bucket, Prefix="sup/")["Contents"])
         assert total == sum(f.stat().st_size for f in src.rglob("*") if f.is_file())
@@ -647,6 +657,7 @@ def test_supervision_screens(live_server, s3, tmp_path):
         page.mouse.move(box["x"] + box["width"] * 0.7, y, steps=6)
         page.mouse.up()
         pw.expect(page.get_by_text("Volume (période agrandie)")).to_be_visible()
+        shot(page, "33-zoom-debit")
         assert page.locator(".chart-table tbody tr").count() < len(rows) - 1
         page.get_by_role("button", name="Voir toute la durée").click()
         assert page.locator(".chart-table tbody tr").count() == len(rows) - 1
@@ -721,13 +732,18 @@ def test_supervision_in_english(live_server):
         page.goto(f"{base}/jobs/reports?vue=analyse")
         pw.expect(page.get_by_role("heading", name="Migration scope")).to_be_visible(timeout=20000)
         pw.expect(page.locator(".status").first).to_have_text("Completed", timeout=60000)
+        # tâche terminée : l'analyse affichée est celle de la fin, pas une prise en cours de copie
+        pw.expect(page.get_by_text("9.06 MiB · 31 files")).to_be_visible(timeout=15000)
         _no_french(page, "analyse")
+        shot(page, "en-03-analysis")
         page.get_by_role("link", name="Report", exact=True).click()
         pw.expect(page.get_by_role("heading", name="Migration complete")).to_be_visible(timeout=15000)
         _no_french(page, "rapport")
+        shot(page, "en-04-report")
         page.goto(base)
         pw.expect(page.get_by_role("heading", name="any2s3 server")).to_be_visible()
         time.sleep(3)
         _no_french(page, "tableau de bord")
+        shot(page, "en-05-dashboard")
         assert not errors, errors
         browser.close()

@@ -295,7 +295,7 @@ export function ThroughputChart({ points: all, phases, outages, height = 250, em
         <div title={t("Débit dépassé pendant 95 % du temps de copie")}><dt>{t("Plancher (95 % du temps)")}</dt><dd>{speed(s.low)}</dd></div>
         <div><dt>{t("Maximum")}</dt><dd>{speed(s.max)}</dd></div>
         <div><dt>{zoom ? t("Volume (période agrandie)") : t("Volume")}</dt><dd>{size(s.bytes)}</dd></div>
-        <div><dt>{t("Précision")}</dt><dd>{t("1 point = {d}", { d: dur(Math.round(wide)) })}</dd></div>
+        <div><dt>{t("Précision")}</dt><dd>{t("1 point = {d}", { d: dur(wide < 1 ? wide : Math.round(wide)) })}</dd></div>
       </dl>
       <ChartTools name={name} title={label} svg={svg}
         head={[t("Heure"), t("Durée (s)"), t("Débit (o/s)"), t("Fichiers par seconde"), t("Plafond (o/s)"), t("Bridé")]}

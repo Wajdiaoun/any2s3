@@ -90,7 +90,7 @@ function Shell({ me, children, onLogout, onLang }: { me: Me; children: ReactNode
           <div className="side-foot">
             <div><strong>{me.username}</strong> · {ROLE_LABEL[me.role] || me.role}</div>
             <div>any2s3 {me.version}</div>
-            <LangPicker id="lang-side" onPick={onLang} />
+            <div><LangPicker id="lang-side" onPick={onLang} /></div>
             <button onClick={onLogout}>{t("Se déconnecter")}</button>
           </div>
         </div>

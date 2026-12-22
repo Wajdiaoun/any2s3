@@ -2,6 +2,19 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.11.1] - 2026-12-22
+
+### Corrigé
+- **Pause** : les parties déjà commencées se terminent au débit fixé. Elles partaient à pleine vitesse, au-delà de la limite.
+- **Restants** (onglet Suivi) : un fichier interrompu en plein envoi est maintenant compté.
+- **Analyse et rapport** : à la fin d'une copie, les chiffres sont recalculés tout de suite. Sur des millions de fichiers, ceux pris pendant la copie pouvaient rester affichés plusieurs minutes.
+- Lien « Se déconnecter » collé au choix de la langue en anglais ; précision de la courbe affichée « 0 s » pour une copie très courte.
+
+### Ajouté
+- **Cas de test illustrés**, en français et en anglais : but, étapes, résultat vérifié et capture prise pendant le test automatique.
+- **Guide de migration NFS vers S3**, étape par étape, en français et en anglais.
+- Site public prêt pour GitHub Pages (dossier `docs/`), comparatif mis à jour, page d'accueil du dépôt plus claire.
+
 ## [0.11.0] - 2026-12-22
 
 ### Ajouté

@@ -16,6 +16,7 @@ class RateLimiter:
     def __init__(self, rate: float | None = None, burst_seconds: float = 0.5):
         self._cond = threading.Condition()
         self._rate: float | None = None
+        self._flow: float | None = None  # dernier débit hors pause : celui des envois déjà commencés
         self._tokens = 0.0
         self._last = time.monotonic()
         self._burst_seconds = burst_seconds
@@ -27,6 +28,11 @@ class RateLimiter:
         return self._rate
 
     @property
+    def flow(self) -> float | None:
+        """Débit appliqué aux envois en cours : le débit courant ou, pendant une pause, le dernier non nul."""
+        return self._flow
+
+    @property
     def paused(self) -> bool:
         return self._rate == 0
 
@@ -36,6 +42,8 @@ class RateLimiter:
                 raise ValueError(tr('débit négatif'))
             self._refill()
             self._rate = rate
+            if rate != 0:
+                self._flow = rate
             if rate:
                 self._tokens = min(self._tokens, self._capacity())
             self._cond.notify_all()
@@ -77,14 +85,12 @@ class RateLimiter:
         waited = 0.0
         with self._cond:
             remaining = float(n)
-            last_rate = self._rate
             while remaining > 0:
                 if self._stopped:
                     return waited
-                rate = self._rate if self._rate != 0 else last_rate
+                rate = self._flow
                 if not rate:  # illimité
                     return waited
-                last_rate = rate
                 self._refill(rate)
                 # attendre d'avoir de quoi envoyer tout le morceau : jamais de boucle sur des miettes de
                 # jetons (à très faible débit, elle occupait le processeur et gardait ce verrou, ce qui
@@ -183,7 +189,7 @@ class ThrottledReader(io.RawIOBase):
             return b""
         if size is None or size < 0 or size > remaining:
             size = remaining
-        size = min(size, self.CHUNK) if self._limiter and self._limiter.rate else size
+        size = min(size, self.CHUNK) if self._limiter and self._limiter.flow else size
         if self._reader is not None:
             size = min(size, 8 * 1024 * 1024)   # lecture distante : par morceaux, jamais toute la part
         if self._limiter:

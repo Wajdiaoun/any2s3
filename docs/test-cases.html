@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>any2s3 test cases, with screenshots</title>
+<meta name="description" content="21 automated test cases of the any2s3 S3 migration tool, with screenshots taken during the tests: outages, resume, rate limits, unreadable files, reports.">
+<link rel="canonical" href="https://wajdiaoun.github.io/any2s3/test-cases.html">
+<link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/test-cases.html">
+<link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/cas-de-test.html">
+<link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/test-cases.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="any2s3">
+<meta property="og:title" content="any2s3 test cases, with screenshots">
+<meta property="og:description" content="21 automated test cases of the any2s3 S3 migration tool, with screenshots taken during the tests: outages, resume, rate limits, unreadable files, reports.">
+<meta property="og:url" content="https://wajdiaoun.github.io/any2s3/test-cases.html">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "en", "url": "https://wajdiaoun.github.io/any2s3/test-cases.html", "description": "21 automated test cases of the any2s3 S3 migration tool, with screenshots taken during the tests: outages, resume, rate limits, unreadable files, reports.", "@type": "TechArticle", "headline": "any2s3 test cases, with screenshots", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "author": {"@type": "Person", "name": "Wajdiaoun", "url": "https://github.com/Wajdiaoun"}}</script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><div class="bar"><a class="brand" href="./"><img src="images/logo.svg" alt="" width="30" height="30">any2s3</a>
+<nav><a href="migrate-nfs-to-s3.html">Guide</a><a href="test-cases.html" aria-current=page>Test cases</a><a href="nfs-to-s3-tools.html">Comparison</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="fr/cas-de-test.html" hreflang="fr" lang="fr">Français</a></nav></div></header>
+<main id="content" class="tests">
+<h1>any2s3 test cases</h1>
+<p class="lead">Each of the 21 cases below is an automated test, run before every release in a real browser, with a real any2s3 server and two different test S3 servers. The screenshots are taken during these tests, on small sample data: the rates shown are not performance figures.</p>
+<h2>Contents</h2>
+<ol class="toc">
+<li><a href="#connexion">Sign-in refused with a wrong password</a></li>
+<li><a href="#test-echec">Connection test: unreachable S3 address</a></li>
+<li><a href="#test-ok">Connection test: ready to copy</a></li>
+<li><a href="#copie">Full copy of a directory to S3</a></li>
+<li><a href="#fichiers">Copy time of every file</a></li>
+<li><a href="#en-cours">Live view of a rate-limited copy</a></li>
+<li><a href="#pause">Pause and resume</a></li>
+<li><a href="#arret">Clean stop, ready to resume</a></li>
+<li><a href="#coupure">The source disappears during the copy</a></li>
+<li><a href="#coupure-bilan">The source comes back: automatic resume</a></li>
+<li><a href="#s3-s3">Copy from one S3 bucket to another</a></li>
+<li><a href="#fiche">Unreadable file: cause and fix</a></li>
+<li><a href="#journaux">Search the logs of all runs</a></li>
+<li><a href="#destination">Destination changed after a copy</a></li>
+<li><a href="#planning">Lower rate during office hours</a></li>
+<li><a href="#frein">What limits the copy, live</a></li>
+<li><a href="#zoom">Rate curve: zoom and export</a></li>
+<li><a href="#analyse">Migration analysis</a></li>
+<li><a href="#rapport">Migration report, printable or PDF</a></li>
+<li><a href="#tableau">Dashboard of all tasks</a></li>
+<li><a href="#audit">Encrypted S3 keys and audit log</a></li>
+</ol>
+<section class="case" id="connexion"><h2>1. Sign-in refused with a wrong password</h2><p>Make sure the interface is only reachable with an account.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Open the interface</li><li>Enter an existing user and a wrong password</li><li>Sign in</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Message &quot;wrong user name or password&quot;</li><li>The right password then opens the dashboard</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/connexion-en.png"><img src="images/tests/connexion-en.png" alt="Sign-in refused with a wrong password" width="900" height="500" loading="lazy"></a></figure></section>
+<section class="case" id="test-echec"><h2>2. Connection test: unreachable S3 address</h2><p>Know within seconds why S3 does not answer, with no frozen button.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Create a profile with a closed S3 port</li><li>Click &quot;Test&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Answer in less than 12 seconds</li><li>The &quot;TCP port&quot; step fails, with advice</li><li>The following steps are shown as not tested</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/test-echec-fr.png"><img src="images/tests/test-echec-fr.png" alt="Connection test: unreachable S3 address" width="1440" height="1180" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="test-ok"><h2>3. Connection test: ready to copy</h2><p>Check the source, network, permissions and writes before starting a real copy.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Fix the S3 address</li><li>Run the test again</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>&quot;All set&quot;</li><li>All 9 applicable checks pass, none fails</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/test-ok-en.png"><img src="images/tests/test-ok-en.png" alt="Connection test: ready to copy" width="1440" height="1180" loading="lazy"></a></figure></section>
+<section class="case" id="copie"><h2>4. Full copy of a directory to S3</h2><p>Copy 31 files, including a 9 MiB one sent in several parts.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Open the task</li><li>Click &quot;Start&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Status &quot;Completed&quot;, no failure</li><li>The bucket holds exactly 31 objects</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/copie-fr.png"><img src="images/tests/copie-fr.png" alt="Full copy of a directory to S3" width="1440" height="1471" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="fichiers"><h2>5. Copy time of every file</h2><p>Find a file and know when it was copied.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>&quot;Files&quot; tab</li><li>Search for &quot;f1&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>11 files found (f1, f10 to f19), and only those</li><li>Size, dates, duration, rate and status of each one</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/fichiers-fr.png"><img src="images/tests/fichiers-fr.png" alt="Copy time of every file" width="1440" height="975" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="en-cours"><h2>6. Live view of a rate-limited copy</h2><p>See what happens during the copy: step, rate, files in progress, estimated end.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Limit the rate to 1 MiB/s</li><li>Start the copy</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Status &quot;Throttled&quot;, step &quot;Copy&quot;</li><li>The file being sent and the current rate are shown</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_pause_resume_stop_from_ui</code></a></p>
+<figure><a href="images/tests/en-cours-fr.png"><img src="images/tests/en-cours-fr.png" alt="Live view of a rate-limited copy" width="1440" height="1714" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="pause"><h2>7. Pause and resume</h2><p>Free the network for a while without losing work.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Click &quot;Pause&quot; during the copy</li><li>Click &quot;Resume&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Status &quot;Paused&quot;, then &quot;Throttled&quot; again</li><li>The part already started finishes without exceeding the rate set (test_pause_never_speeds_up_uploads_in_progress)</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_pause_resume_stop_from_ui</code></a></p>
+<figure><a href="images/tests/pause-fr.png"><img src="images/tests/pause-fr.png" alt="Pause and resume" width="1440" height="1130" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="arret"><h2>8. Clean stop, ready to resume</h2><p>Stop a copy without starting over later.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Click &quot;Stop&quot; while a large file is being sent</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Status &quot;Interrupted&quot;</li><li>The 32 remaining files are counted, including the one stopped mid-upload</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_pause_resume_stop_from_ui</code></a></p>
+<figure><a href="images/tests/arret-fr.png"><img src="images/tests/arret-fr.png" alt="Clean stop, ready to resume" width="1440" height="940" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="coupure"><h2>9. The source disappears during the copy</h2><p>An NFS server that stops must neither mark files as failed nor stop the task.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Start the copy</li><li>Make the source directory unavailable</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Banner saying that the source has not responded, announcing the automatic resume</li><li>Status &quot;Source unavailable&quot;</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_source_outage_from_ui</code></a></p>
+<figure><a href="images/tests/coupure-fr.png"><img src="images/tests/coupure-fr.png" alt="The source disappears during the copy" width="1440" height="1240" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="coupure-bilan"><h2>10. The source comes back: automatic resume</h2><p>The copy restarts by itself and keeps a record of the outage.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Put the source directory back</li><li>Do nothing else</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The task finishes with no manual action</li><li>The outage appears in the run summary</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_source_outage_from_ui</code></a></p>
+<figure><a href="images/tests/coupure-bilan-fr.png"><img src="images/tests/coupure-bilan-fr.png" alt="The source comes back: automatic resume" width="1440" height="1040" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="s3-s3"><h2>11. Copy from one S3 bucket to another</h2><p>Migrate from one S3 storage to another with the same interface.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Choose &quot;S3 storage&quot; as the source</li><li>Test, then start</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>21 objects copied</li><li>Content type and original date kept</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_s3_source_from_ui</code></a></p>
+<figure><a href="images/tests/s3-s3-fr.png"><img src="images/tests/s3-s3-fr.png" alt="Copy from one S3 bucket to another" width="1440" height="1475" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="fiche"><h2>12. Unreadable file: cause and fix</h2><p>Understand why a file was not copied.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Copy a directory where one file cannot be read</li><li>Open the file sheet</li><li>Click &quot;Test reading&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Explanation &quot;Read denied to the service account&quot;, with the command to run</li><li>The test shows the failing step: opening the file</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_failed_file_sheet_and_log_search</code></a></p>
+<figure><a href="images/tests/fiche-fr.png"><img src="images/tests/fiche-fr.png" alt="Unreadable file: cause and fix" width="1440" height="900" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="journaux"><h2>13. Search the logs of all runs</h2><p>Find the traces of a file, even weeks later.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>&quot;Activity log&quot; tab, all runs</li><li>Search for &quot;secret.pdf&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Only the 2 lines about this file</li><li>The same result in the export</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_failed_file_sheet_and_log_search</code></a></p>
+<figure><a href="images/tests/journaux-fr.png"><img src="images/tests/journaux-fr.png" alt="Search the logs of all runs" width="1440" height="900" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="destination"><h2>14. Destination changed after a copy</h2><p>Never treat files as copied when they are not in the new bucket.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Change the destination prefix</li><li>Click &quot;Start / resume&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The question is asked, showing before and after</li><li>Starting over copies the 31 files to the new destination</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/destination-fr.png"><img src="images/tests/destination-fr.png" alt="Destination changed after a copy" width="1440" height="900" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="planning"><h2>15. Lower rate during office hours</h2><p>Leave the network to users during the day.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Draw a window on Tuesday from 8:00 to 19:00</li><li>Set 20 MB/s and save</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The profile holds exactly this window</li><li>The estimated end is recomputed with the schedule</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/planning-fr.png"><img src="images/tests/planning-fr.png" alt="Lower rate during office hours" width="1440" height="999" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="frein"><h2>16. What limits the copy, live</h2><p>Know whether to look at the source, the network, S3 or the rate setting.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Limit the rate</li><li>Start the copy</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The rate limit is named as the bottleneck while the copy runs</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="images/tests/frein-fr.png"><img src="images/tests/frein-fr.png" alt="What limits the copy, live" width="1440" height="1714" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="zoom"><h2>17. Rate curve: zoom and export</h2><p>Look at a precise period and reuse the figures.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Export the curve as CSV and PNG</li><li>Drag the mouse over a period</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The volume recomputed from the CSV matches the copied volume, within 2%</li><li>The zoomed period only shows its own measurements</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="images/tests/zoom-fr.png"><img src="images/tests/zoom-fr.png" alt="Rate curve: zoom and export" width="1440" height="1160" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<section class="case" id="analyse"><h2>18. Migration analysis</h2><p>See the progress of each directory, and which files take time.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>&quot;Analysis&quot; tab of the task</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Once the task is finished, 31 files and 9.06 MiB are shown as copied</li><li>Selecting a file opens its sheet</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="images/tests/analyse-en.png"><img src="images/tests/analyse-en.png" alt="Migration analysis" width="1440" height="1495" loading="lazy"></a></figure></section>
+<section class="case" id="rapport"><h2>19. Migration report, printable or PDF</h2><p>Hand over evidence that the migration is complete.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Click &quot;Report&quot;</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>Verdict &quot;Migration complete&quot;, with the integrity check used</li><li>Menu and buttons left out when printing</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="images/tests/rapport-en.png"><img src="images/tests/rapport-en.png" alt="Migration report, printable or PDF" width="1440" height="1969" loading="lazy"></a></figure></section>
+<section class="case" id="tableau"><h2>20. Dashboard of all tasks</h2><p>Follow activity over 6 hours to 90 days, and the state of the server.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Open the dashboard</li><li>Change the period, export as CSV</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The exported total equals the size of the objects in the bucket, to the byte</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="images/tests/tableau-en.png"><img src="images/tests/tableau-en.png" alt="Dashboard of all tasks" width="1440" height="1333" loading="lazy"></a></figure></section>
+<section class="case" id="audit"><h2>21. Encrypted S3 keys and audit log</h2><p>Protect the keys, and know who did what.</p><div class="cols"><div>
+<h3>Steps</h3><ol><li>Save an S3 key under &quot;Secrets&quot;</li><li>Open the audit log</li></ol></div><div>
+<h3>Checked automatically</h3><ul><li>The secret key is never displayed again</li><li>The action appears in the audit log</li></ul></div></div>
+<p class="ref">Test: <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="images/tests/audit-fr.png"><img src="images/tests/audit-fr.png" alt="Encrypted S3 keys and audit log" width="1440" height="911" loading="lazy"></a><figcaption>Screen shown in French: this test runs in French. The interface also exists in English.</figcaption></figure></section>
+<h2>Tests without a screen</h2><p>A selection of the engine and API tests. RPM installation, the upgrade from nfs2s3 0.6 and removal are tested in Rocky Linux 9 by <a href="https://github.com/Wajdiaoun/any2s3/blob/main/packaging/rpm/test-upgrade.sh">test-upgrade.sh</a>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Situation</th><th>Test</th></tr></thead><tbody>
+<tr><td>Copy killed with <code>kill -9</code>, then restarted: parts already sent are not sent again</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_crash.py"><code>test_kill9_then_resume_without_resending</code></a></td></tr>
+<tr><td>Service restarted during a copy: the task resumes by itself</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_web.py"><code>test_jobs_resume_after_service_restart</code></a></td></tr>
+<tr><td>File larger than 5 GiB, the S3 limit for a single upload</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_big.py"><code>test_file_larger_than_5gib</code></a></td></tr>
+<tr><td>The destination S3 goes down, then comes back: wait, then resume</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_reprise.py"><code>test_s3_outage_waits_then_resumes</code></a></td></tr>
+<tr><td>Unstable network: the copy still completes</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_flaky_network_still_completes</code></a></td></tr>
+<tr><td>File modified while being copied: never marked as copied</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_source_modified_during_copy_is_not_validated</code></a></td></tr>
+<tr><td>S3 behind a proxy with authentication</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_http_proxy_with_auth_and_no_proxy</code></a></td></tr>
+<tr><td>Hung NFS mount: the tool does not hang with it</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_reprise.py"><code>test_stuck_mount_never_blocks</code></a></td></tr>
+<tr><td>Rate limit respected</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_rate_limit_is_respected</code></a></td></tr>
+<tr><td>Roles and request protection of the web interface</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_web.py"><code>test_auth_roles_and_csrf</code></a></td></tr>
+</tbody></table></div><h2>Run the tests yourself</h2><pre><code>pip install -e &quot;.[web,test]&quot;
+(cd web &amp;&amp; npm ci &amp;&amp; npm run build)
+python3 -m pytest
+ANY2S3_UI_SHOTS=/tmp/captures python3 -m pytest tests/e2e</code></pre>
+</main>
+<footer>MIT license. Source code, releases and issues on <a href="https://github.com/Wajdiaoun/any2s3">GitHub</a>.</footer>
+</body>
+</html>

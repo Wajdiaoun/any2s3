@@ -374,7 +374,7 @@ function LastRun({ st }: { st: JobState }) {
         <div className="kpis">
           <div><div className="muted">{t("Copiés (tous lancements)")}</div><div className="v">{fmtCounts(st.counts?.done)}</div></div>
           <div><div className="muted">{t("Identiques sur S3")}</div><div className="v">{fmtCounts(st.counts?.skipped)}</div></div>
-          <div><div className="muted">{t("Restants")}</div><div className="v">{fmtCounts(st.counts?.pending)}</div></div>
+          <div><div className="muted">{t("Restants")}</div><div className="v">{fmtCounts(st.counts?.pending, st.counts?.in_progress)}</div></div>
           <div><div className="muted">{t("Dernier lancement")}</div><div className="v">{st.last_run ? when(st.last_run) : "—"}</div></div>
         </div>
       </section>

@@ -112,7 +112,8 @@ class JobManager:
 
     def insights(self, name: str, *, wait: float = 6.0, source_kind: str = "files") -> dict:
         """Répartitions du suivi d'une tâche. Calcul en arrière-plan, un seul à la fois par tâche, gardé
-        d'autant plus longtemps qu'il a été long (des millions de fichiers) ; `computing` : résultat à venir."""
+        d'autant plus longtemps qu'il a été long (des millions de fichiers) ; `computing` : résultat à venir.
+        Un résultat pris pendant une copie n'est plus servi comme définitif une fois la copie finie."""
         jp = self.journal_path(name)
         if not jp.exists():
             return {"data": None, "computing": False, "error": None}
@@ -120,9 +121,12 @@ class JobManager:
             c = self._insights.get(name)
             t = self._computing.get(name)
             sig = self._journal_signature(jp)
-            fresh = c is not None and (c["sig"] == sig or time.time() - c["at"] < max(5.0, 20 * c["seconds"]))
+            thread = self._threads.get(name)
+            run = (thread, bool(thread and thread.is_alive()))
+            recent = c is not None and time.time() - c["at"] < max(5.0, 20 * c["seconds"])
+            fresh = c is not None and (c["sig"] == sig or (recent and (run[1] or c["run"] == run)))
             if not fresh and (t is None or not t.is_alive()):
-                t = threading.Thread(target=self._compute_insights, args=(name, jp, sig), name=f"insights-{name}",
+                t = threading.Thread(target=self._compute_insights, args=(name, jp, sig, run), name=f"insights-{name}",
                                      daemon=True)
                 self._computing[name] = t
                 t.start()
@@ -150,7 +154,7 @@ class JobManager:
                 out.append(None)
         return tuple(out)
 
-    def _compute_insights(self, name: str, jp: Path, sig: tuple) -> None:
+    def _compute_insights(self, name: str, jp: Path, sig: tuple, run: tuple) -> None:
         t0 = time.monotonic()
         try:   # sous Linux la priorité se règle par fil : l'analyse cède le processeur à la copie
             os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
@@ -162,7 +166,7 @@ class JobManager:
             data, error = None, str(exc)
         with self._lock:
             old = self._insights.get(name)
-            self._insights[name] = {"data": data or (old and old["data"]), "error": error, "sig": sig,
+            self._insights[name] = {"data": data or (old and old["data"]), "error": error, "sig": sig, "run": run,
                                     "at": time.time(), "seconds": time.monotonic() - t0}
 
     def _marker(self, name: str) -> Path:

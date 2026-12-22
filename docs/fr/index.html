@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>any2s3 : migrer des données NFS, SMB et S3 vers un stockage S3</title>
+<meta name="description" content="Logiciel libre et gratuit pour migrer des données NFS, SMB ou S3 vers un stockage S3 (Scality, MinIO, Ceph, AWS) : interface web, reprise, intégrité, planning.">
+<link rel="canonical" href="https://wajdiaoun.github.io/any2s3/fr/">
+<link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/">
+<link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/">
+<link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="any2s3">
+<meta property="og:title" content="any2s3 : migrer des données NFS, SMB et S3 vers un stockage S3">
+<meta property="og:description" content="Logiciel libre et gratuit pour migrer des données NFS, SMB ou S3 vers un stockage S3 (Scality, MinIO, Ceph, AWS) : interface web, reprise, intégrité, planning.">
+<meta property="og:url" content="https://wajdiaoun.github.io/any2s3/fr/">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "fr", "url": "https://wajdiaoun.github.io/any2s3/fr/", "description": "Logiciel libre et gratuit pour migrer des données NFS, SMB ou S3 vers un stockage S3 (Scality, MinIO, Ceph, AWS) : interface web, reprise, intégrité, planning.", "@type": "SoftwareApplication", "name": "any2s3", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Red Hat Enterprise Linux 9, Rocky Linux 9", "license": "https://opensource.org/license/mit", "downloadUrl": "https://github.com/Wajdiaoun/any2s3/releases/latest", "sameAs": "https://github.com/Wajdiaoun/any2s3", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}}</script>
+</head>
+<body>
+<a class="skip" href="#content">Aller au contenu</a>
+<header><div class="bar"><a class="brand" href="./"><img src="../images/logo.svg" alt="" width="30" height="30">any2s3</a>
+<nav><a href="migrer-nfs-vers-s3.html">Guide</a><a href="cas-de-test.html">Cas de test</a><a href="outils-nfs-vers-s3.html">Comparatif</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="../" hreflang="en" lang="en">English</a></nav></div></header>
+<main id="content" class="home">
+<div class="hero"><h1>Migrer des données NFS, SMB et S3 vers un stockage S3</h1><p class="lead">any2s3 est un logiciel libre qui copie un partage de fichiers ou un bucket vers Scality, MinIO, Ceph, AWS ou tout autre stockage compatible S3, et qui se pilote depuis un navigateur.</p>
+<p class="cta"><a class="btn" href="https://github.com/Wajdiaoun/any2s3/releases/latest">Télécharger le RPM</a> <a href="migrer-nfs-vers-s3.html">Lire le guide de migration</a></p></div>
+<figure class="wide"><img src="../images/tests/tableau-fr.png" alt="Tableau de bord any2s3 : tâches, activité, derniers lancements et serveur" width="1440" height="1375" fetchpriority="high"></figure>
+<h2>Ce que fait any2s3</h2><div class="facts"><div><h3>Reprend là où la copie s&#x27;est arrêtée</h3><p>Chaque partie confirmée par le S3 est inscrite. Après un plantage, une coupure du NFS ou du S3, ou un redémarrage, la copie reprend à la première partie manquante.</p></div><div><h3>Vérifie ce qu&#x27;il envoie</h3><p>Chaque envoi porte une empreinte contrôlée par le S3. SHA-256 par défaut, ou relecture complète de chaque objet.</p></div><div><h3>Ne supprime jamais rien</h3><p>Rien n&#x27;est supprimé ni modifié sur la source ou sur le S3. Un fichier modifié pendant sa copie n&#x27;est jamais marqué comme copié.</p></div><div><h3>Respecte votre réseau</h3><p>Planning hebdomadaire avec limites de débit ou pauses, modifiable pendant la copie. Fonctionne derrière un proxy.</p></div><div><h3>Explique les échecs</h3><p>Chaque fichier non copié a une fiche avec la cause et la commande à lancer.</p></div><div><h3>S&#x27;installe hors ligne</h3><p>Un seul RPM pour RHEL 9 et Rocky Linux 9. Sans accès internet, sans agent, sans clé de licence.</p></div></div>
+<h2>Sources et destinations</h2><div class="table" tabindex="0"><table><thead><tr><th>Source</th><th>Destination</th></tr></thead><tbody><tr><td>Partage NFS monté sur le serveur</td><td>Scality RING et ARTESCA</td></tr><tr><td>Partage SMB/CIFS monté sur le serveur</td><td>MinIO, Ceph</td></tr><tr><td>Disque local</td><td>AWS S3</td></tr><tr><td>Bucket S3</td><td>Autre stockage compatible S3</td></tr></tbody></table></div>
+<h2>Installer sur RHEL 9 ou Rocky Linux 9</h2><pre><code>sudo dnf install ./any2s3-*.el9.x86_64.rpm
+sudo any2s3 user add admin --role admin
+sudo systemctl enable --now any2s3</code></pre>
+<h2>Une preuve de fin de migration</h2><p>Chaque tâche produit un rapport à imprimer ou à enregistrer en PDF : verdict, périmètre, contrôle d'intégrité, échecs, courbe de débit et lancements.</p><figure><img src="../images/tests/rapport-fr.png" alt="Rapport de migration any2s3 : verdict, intégrité, courbe de débit" width="1440" height="1953" loading="lazy"></figure>
+<h2>Testé avant chaque version</h2><p>21 situations, des coupures aux fichiers illisibles, sont testées automatiquement et illustrées. <a href="cas-de-test.html">Voir les cas de test</a>.</p>
+<h2>Limites à connaître</h2><p>Un seul serveur fait la copie, les ACL NFSv4 et SMB ne sont pas conservées, et les tests automatiques utilisent des serveurs S3 de test : faites un essai sur votre stockage avant une vraie migration. <a href="outils-nfs-vers-s3.html">Comparer avec les autres outils</a>.</p>
+</main>
+<footer>Licence MIT. Code source, versions et signalements sur <a href="https://github.com/Wajdiaoun/any2s3">GitHub</a>.</footer>
+</body>
+</html>

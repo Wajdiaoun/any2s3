@@ -5,7 +5,8 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "any2s3"
 version = "0.11.0"
-description = "Migration robuste de données fichier (NFS, SMB, local) vers S3 : reprise, planification, vérification d'intégrité"
+description = "Migrate NFS, SMB and S3 data to S3 storage (Scality, MinIO, Ceph, AWS): web interface, resume, integrity checks, bandwidth schedule"
+keywords = ["s3", "nfs", "smb", "data-migration", "object-storage", "scality", "minio", "ceph", "backup", "rhel"]
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.9"
@@ -35,6 +36,9 @@ nfs2s3 = "any2s3.cli:main"   # ancien nom, gardé pour les scripts existants
 
 [project.urls]
 Homepage = "https://github.com/Wajdiaoun/any2s3"
+Documentation = "https://github.com/Wajdiaoun/any2s3#readme"
+Changelog = "https://github.com/Wajdiaoun/any2s3/blob/main/CHANGELOG.md"
+Issues = "https://github.com/Wajdiaoun/any2s3/issues"
 
 [tool.setuptools.packages.find]
 where = ["src"]

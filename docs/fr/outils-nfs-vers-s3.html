@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Outils de migration NFS vers S3 : rclone, DataSync, Datadobi</title>
+<meta name="description" content="Quel outil pour migrer des données NFS ou S3 vers un stockage S3 ? any2s3, rclone, mc, s5cmd, AWS DataSync, Datadobi et Komprise comparés, limites comprises.">
+<link rel="canonical" href="https://wajdiaoun.github.io/any2s3/fr/outils-nfs-vers-s3.html">
+<link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/nfs-to-s3-tools.html">
+<link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/outils-nfs-vers-s3.html">
+<link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/nfs-to-s3-tools.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="any2s3">
+<meta property="og:title" content="Outils de migration NFS vers S3 : rclone, DataSync, Datadobi">
+<meta property="og:description" content="Quel outil pour migrer des données NFS ou S3 vers un stockage S3 ? any2s3, rclone, mc, s5cmd, AWS DataSync, Datadobi et Komprise comparés, limites comprises.">
+<meta property="og:url" content="https://wajdiaoun.github.io/any2s3/fr/outils-nfs-vers-s3.html">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "fr", "url": "https://wajdiaoun.github.io/any2s3/fr/outils-nfs-vers-s3.html", "description": "Quel outil pour migrer des données NFS ou S3 vers un stockage S3 ? any2s3, rclone, mc, s5cmd, AWS DataSync, Datadobi et Komprise comparés, limites comprises.", "@type": "TechArticle", "headline": "Outils de migration NFS vers S3 : rclone, DataSync, Datadobi", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "author": {"@type": "Person", "name": "Wajdiaoun", "url": "https://github.com/Wajdiaoun"}}</script>
+</head>
+<body>
+<a class="skip" href="#content">Aller au contenu</a>
+<header><div class="bar"><a class="brand" href="./"><img src="../images/logo.svg" alt="" width="30" height="30">any2s3</a>
+<nav><a href="migrer-nfs-vers-s3.html">Guide</a><a href="cas-de-test.html">Cas de test</a><a href="outils-nfs-vers-s3.html" aria-current=page>Comparatif</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="../nfs-to-s3-tools.html" hreflang="en" lang="en">English</a></nav></div></header>
+<main id="content" class="compare">
+<h1 id="outils-de-migration-nfs-vers-s3-any2s3-rclone-aws-datasync-datadobi">Outils de migration NFS vers S3 : any2s3, rclone, AWS DataSync, Datadobi</h1>
+<p><em>État des lieux : décembre 2026, comparé à any2s3 0.11. Les fonctions des autres outils évoluent : vérifiez leur documentation avant de décider.</em></p>
+<p>any2s3 vise un besoin précis : <strong>migrer un partage de fichiers (NFS, SMB monté, disque local) ou un bucket S3 vers un stockage S3 sur site</strong> (Scality RING / ARTESCA, MinIO, Ceph…), avec une interface web, sans licence, et une installation hors ligne sur RHEL 9. Ce document le situe face aux outils existants, avec ses forces et ses limites.</p>
+<h2 id="les-familles-doutils">Les familles d'outils</h2>
+<h3 id="outils-libres-en-ligne-de-commande">Outils libres en ligne de commande</h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Outil</th>
+<th>Ce qu'il fait bien</th>
+<th>Limites pour ce besoin</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>rclone</strong></td>
+<td>La référence multi-stockages ; interface web officielle (<code>rclone gui</code> depuis la v1.74, ou <code>rclone rcd --rc-web-gui</code>) et nombreuses interfaces communautaires.</td>
+<td>L'interface sert surtout à explorer et lancer des copies : pas de planning hebdomadaire du débit, pas de test de connexion détaillé, pas de comptes avec rôles. Débit depuis un montage NFS à régler (concurrence, taille des morceaux, RAM).</td>
+</tr>
+<tr>
+<td><strong>MinIO <code>mc mirror</code></strong></td>
+<td>Synchronisation type rsync d'un système de fichiers ou d'un S3 vers un S3 compatible, mode <code>--watch</code>.</td>
+<td>Pas d'interface graphique ; une copie interrompue se reprend en relançant la commande (à scripter soi-même).</td>
+</tr>
+<tr>
+<td><strong>AWS File Mover Express</strong></td>
+<td>Publié par AWS en 2026 (Apache 2.0) : interface de bureau et ligne de commande, pause et reprise, contrôle d'intégrité, surveillance de dossiers.</td>
+<td>Annoncé pour des transferts de postes locaux vers Amazon S3 ; vérifier sa documentation avant de l'utiliser avec un autre S3.</td>
+</tr>
+<tr>
+<td><strong>s5cmd</strong></td>
+<td>Débit brut très élevé (Go, forte parallélisation), idéal pour des millions de petits fichiers.</td>
+<td>Outil purement technique : pas de journal de reprise, pas d'interface, pas de suivi.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="services-cloud">Services cloud</h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Outil</th>
+<th>Ce qu'il fait bien</th>
+<th>Limites pour ce besoin</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>AWS DataSync</strong></td>
+<td>Console, planification, vérification d'intégrité, agent sur site, très grande échelle.</td>
+<td>Conçu pour échanger avec des services AWS : un stockage objet auto-hébergé n'est utilisable qu'avec un service AWS de l'autre côté. Une copie NFS sur site → Scality sur site sans AWS n'est pas son cas d'usage ; compte AWS et facturation au volume.</td>
+</tr>
+</tbody>
+</table></div>
+<h3 id="logiciels-commerciaux-de-migration">Logiciels commerciaux de migration</h3>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Outil</th>
+<th>Ce qu'il fait bien</th>
+<th>Limites pour ce besoin</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Datadobi DobiMigrate</strong></td>
+<td>Migrations NAS et objet de très grande taille (milliards de fichiers), NFS v3/v4, SMB, S3 → S3, planification, limitation de débit, traçabilité de chaque fichier.</td>
+<td>Licence commerciale, souvent vendue avec du conseil ; surdimensionné pour une migration de quelques dizaines de To.</td>
+</tr>
+<tr>
+<td><strong>Komprise Elastic Data Migration</strong></td>
+<td>Parallélisme réparti sur plusieurs appliances, analyse des données avant migration, conservation des permissions, MD5 par fichier.</td>
+<td>Même positionnement : puissant, mais licence et infrastructure dédiées.</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="tableau-comparatif">Tableau comparatif</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th></th>
+<th><strong>any2s3 0.11</strong></th>
+<th>rclone + interface web</th>
+<th>mc / s5cmd</th>
+<th>AWS DataSync</th>
+<th>Datadobi / Komprise</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NFS → S3 sur site</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>❌ sans AWS</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Interface web complète (suivi, historique)</td>
+<td>✅</td>
+<td>Partielle</td>
+<td>❌</td>
+<td>✅ (console AWS)</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Reprise à la part près après un plantage</td>
+<td>✅ journal SQLite</td>
+<td>❌ (S3, à notre connaissance)</td>
+<td>Manuelle</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Attente automatique si la source NFS ou le S3 tombe</td>
+<td>✅</td>
+<td>Nouvelles tentatives</td>
+<td>Nouvelles tentatives</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Planning hebdomadaire du débit</td>
+<td>✅</td>
+<td><code>--bwlimit</code> horaire</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Test de connexion pas à pas (DNS, TLS, CA interne, proxy, droits)</td>
+<td>✅</td>
+<td>❌</td>
+<td>❌</td>
+<td>Partiel</td>
+<td>Partiel</td>
+</tr>
+<tr>
+<td>Rapport de fin de migration imprimable (PDF)</td>
+<td>✅ non signé</td>
+<td>❌</td>
+<td>❌</td>
+<td>Rapports de tâche JSON</td>
+<td>Rapport de traçabilité</td>
+</tr>
+<tr>
+<td>Comptes, rôles, journal d'audit</td>
+<td>✅</td>
+<td>Basique</td>
+<td>❌</td>
+<td>IAM</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Vérification d'intégrité</td>
+<td>SHA-256 ou relecture complète</td>
+<td>Hash optionnel</td>
+<td>MD5</td>
+<td>✅</td>
+<td>✅ avec traçabilité</td>
+</tr>
+<tr>
+<td>Montée en charge sur plusieurs nœuds</td>
+<td>❌</td>
+<td>❌</td>
+<td>❌</td>
+<td>Plusieurs agents</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>SMB natif et ACL</td>
+<td>❌ (SMB monté)</td>
+<td>❌</td>
+<td>❌</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>S3 → S3</td>
+<td>✅ depuis la 0.8</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+<td>✅</td>
+</tr>
+<tr>
+<td>Installation</td>
+<td>1 RPM hors ligne, ISO, OVA</td>
+<td>1 binaire</td>
+<td>1 binaire</td>
+<td>Agent + compte AWS</td>
+<td>Appliance + licence</td>
+</tr>
+<tr>
+<td>Prix</td>
+<td>Gratuit (MIT)</td>
+<td>Gratuit</td>
+<td>Gratuit</td>
+<td>Au volume</td>
+<td>Licence</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="quand-choisir-quoi">Quand choisir quoi</h2>
+<ul>
+<li><strong>any2s3</strong> : une équipe d'infrastructure qui migre un NAS vers un S3 sur site, sans budget de licence, qui veut une interface pour suivre et reprendre la copie sans surveiller un terminal, et une installation sans accès internet.</li>
+<li><strong>rclone / s5cmd / mc</strong> : un administrateur à l'aise en ligne de commande, une copie ponctuelle, ou un besoin de débit maximal sur des millions de petits fichiers.</li>
+<li><strong>AWS DataSync</strong> : la destination est AWS.</li>
+<li><strong>Datadobi / Komprise</strong> : migration de plusieurs centaines de To ou de milliards de fichiers, SMB avec ACL à préserver, exigence de traçabilité contractuelle et besoin de support éditeur.</li>
+</ul>
+<h2 id="limites-connues-de-any2s3-et-pistes">Limites connues de any2s3 et pistes</h2>
+<div class="table" tabindex="0"><table>
+<thead>
+<tr>
+<th>Limite</th>
+<th>Piste</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Un seul nœud : débit et nombre de fichiers plafonnés par la machine</td>
+<td>Mode multi-workers (plusieurs VM se partagent les répertoires d'une même tâche)</td>
+</tr>
+<tr>
+<td>Pas de SMB natif ni d'ACL</td>
+<td>Lecture SMB native, conservation des ACL en métadonnées</td>
+</tr>
+<tr>
+<td>Le rapport de migration n'est pas signé et ne liste pas chaque empreinte</td>
+<td>Rapport signé avec empreintes, pour les audits</td>
+</tr>
+<tr>
+<td>Pas encore de mesures publiées</td>
+<td>Benchmarks face à rclone et s5cmd sur un vrai RING Scality</td>
+</tr>
+</tbody>
+</table></div>
+<h2 id="sources">Sources</h2>
+<ul>
+<li>rclone : <a href="https://rclone.org/gui/">GUI</a>, <a href="https://rclone.org/commands/rclone_gui/"><code>rclone gui</code></a></li>
+<li>MinIO : <a href="https://docs.min.io/aistor/reference/cli/mc-mirror/"><code>mc mirror</code></a>, <a href="https://github.com/minio/mc/issues/2046">discussion sur la reprise automatique</a></li>
+<li>AWS File Mover Express : <a href="https://infoq.com/news/2026/11/aws-s3-file-transfer">annonce (InfoQ)</a></li>
+<li>s5cmd : <a href="https://www.doit.com/blog/save-time-and-money-on-s3-data-transfers-surpass-aws-cli-performance-by-up-to-80x">comparaison avec l'AWS CLI (DoiT)</a></li>
+<li>AWS DataSync : <a href="https://docs.aws.amazon.com/datasync/latest/userguide/working-with-locations.html">emplacements pris en charge</a>, <a href="https://docs.aws.amazon.com/datasync/latest/userguide/create-object-location.html">stockage objet auto-hébergé</a></li>
+<li>Datadobi : <a href="https://www.techtarget.com/searchstorage/news/252485966/Data-migration-specialist-Datadobi-adds-S3-to-S3-support">DobiMigrate 5.9, S3 → S3 (TechTarget)</a>, <a href="https://blocksandfiles.com/2020/01/21/datadobi-nas-to-nas-storage-migration/">migration NAS (Blocks &amp; Files)</a></li>
+<li>Komprise : <a href="https://www.komprise.com/glossary_terms/nfs-data-migration/">Elastic Data Migration</a>, <a href="https://www.komprise.com/use-cases/migrate-nas-and-s3-data/">migration NAS et objet</a></li>
+</ul>
+</main>
+<footer>Licence MIT. Code source, versions et signalements sur <a href="https://github.com/Wajdiaoun/any2s3">GitHub</a>.</footer>
+</body>
+</html>

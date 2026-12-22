@@ -204,6 +204,16 @@ def test_api_overview_insights_system(tmp_path, s3_endpoint, bucket, monkeypatch
                 break
             time.sleep(0.2)
         assert any(x["name"] == "neuf" for x in d["dirs"]["items"])
+        # sur des millions de fichiers l'analyse est gardée plusieurs minutes : jamais au-delà de la fin d'une copie
+        jobs = c.app.state.jobs
+        jobs._insights["p"]["seconds"] = 600.0
+        write_file(src / "tard" / "t.txt", 100, 4)
+        _run(c, "p")
+        c.get("/api/jobs/p/insights")
+        t0 = time.monotonic()
+        while not any(x["name"] == "tard" for x in c.get("/api/jobs/p/insights").json()["data"]["dirs"]["items"]):
+            assert time.monotonic() - t0 < 10, "analyse périmée après la fin de la copie"
+            time.sleep(0.1)
         for _ in range(60):
             s = c.get("/api/system").json()
             if s["points"]:

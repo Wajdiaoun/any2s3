@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>How to migrate NFS files to S3 storage, step by step | any2s3</title>
+<meta name="description" content="Move an NFS share to an S3 bucket: read-only mount, connection test, dry run, bandwidth limits, handling failures, final pass and switch.">
+<link rel="canonical" href="https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html">
+<link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html">
+<link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/migrer-nfs-vers-s3.html">
+<link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="any2s3">
+<meta property="og:title" content="How to migrate NFS files to S3 storage, step by step | any2s3">
+<meta property="og:description" content="Move an NFS share to an S3 bucket: read-only mount, connection test, dry run, bandwidth limits, handling failures, final pass and switch.">
+<meta property="og:url" content="https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html">
+<meta property="og:locale" content="en_US">
+<meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "en", "url": "https://wajdiaoun.github.io/any2s3/migrate-nfs-to-s3.html", "description": "Move an NFS share to an S3 bucket: read-only mount, connection test, dry run, bandwidth limits, handling failures, final pass and switch.", "@type": "TechArticle", "headline": "How to migrate NFS files to S3 storage, step by step | any2s3", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "author": {"@type": "Person", "name": "Wajdiaoun", "url": "https://github.com/Wajdiaoun"}}</script>
+</head>
+<body>
+<a class="skip" href="#content">Skip to content</a>
+<header><div class="bar"><a class="brand" href="./"><img src="images/logo.svg" alt="" width="30" height="30">any2s3</a>
+<nav><a href="migrate-nfs-to-s3.html" aria-current=page>Guide</a><a href="test-cases.html">Test cases</a><a href="nfs-to-s3-tools.html">Comparison</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="fr/migrer-nfs-vers-s3.html" hreflang="fr" lang="fr">Français</a></nav></div></header>
+<main id="content" class="guide">
+<h1 id="how-to-migrate-nfs-files-to-s3-storage">How to migrate NFS files to S3 storage</h1>
+<p>This guide moves an NFS share to an S3 bucket (Scality, MinIO, Ceph, AWS…) with any2s3, from a RHEL 9 or Rocky Linux 9 server that mounts the share. The same steps work for a mounted SMB/CIFS share or a local directory. For a bucket to bucket migration, only step 3 changes.</p>
+<h2 id="1-mount-the-share-read-only">1. Mount the share read-only</h2>
+<pre><code class="language-bash">sudo dnf install -y nfs-utils
+sudo mkdir -p /mnt/projects
+sudo mount -t nfs -o ro,hard nas.example.local:/projects /mnt/projects
+</code></pre>
+<p>any2s3 never deletes or changes the source. The read-only mount guarantees it at the system level too. Add the mount to <code>/etc/fstab</code> so that it comes back after a reboot: the copy then resumes by itself.</p>
+<h2 id="2-install-any2s3">2. Install any2s3</h2>
+<p>Download the RPM of the <a href="https://github.com/Wajdiaoun/any2s3/releases/latest">latest release</a>, then:</p>
+<pre><code class="language-bash">sudo dnf install ./any2s3-*.el9.x86_64.rpm
+sudo any2s3 user add admin --role admin
+sudo systemctl enable --now any2s3
+</code></pre>
+<p>The interface listens on <code>http://127.0.0.1:8080</code>. The <a href="https://github.com/Wajdiaoun/any2s3#web-interface">README</a> explains how to publish it over HTTPS with nginx.</p>
+<p>The <code>any2s3</code> account must be able to read the files. With NFS, permissions are checked by the NFS server, so the simplest way is often a group that already has read access.</p>
+<h2 id="3-create-the-profile-and-test-the-connection">3. Create the profile and test the connection</h2>
+<p>In the interface, save the S3 keys under <strong>Administration › Secrets</strong>, then click <strong>New task</strong>: source directory, S3 endpoint, bucket, prefix. Behind a company proxy or with an internal certificate authority, fill in section 3 (network) and the CA certificate.</p>
+<p>Click <strong>Test</strong>. Each step (DNS, TCP port, TLS, credentials, read, write, multipart) answers within seconds, with advice when it fails. The test writes a small object, checks it, then deletes it.</p>
+<h2 id="4-do-a-dry-run">4. Do a dry run</h2>
+<p><strong>Dry run</strong> scans the source without sending anything: number of files, volume, and items that cannot be stored on S3 (special files, invalid names).</p>
+<h2 id="5-limit-the-rate-during-the-day">5. Limit the rate during the day</h2>
+<p>In <strong>Schedule</strong>, draw the office hours and set a limit such as <code>20MB/s</code>, or a full pause. Outside these windows the copy runs at the rate of the profile. The schedule can be changed while the copy runs.</p>
+<h2 id="6-run-the-first-copy">6. Run the first copy</h2>
+<p>Click <strong>Start</strong>. The task page shows the rate, the files in progress, the estimated end, and what limits the copy: source, network, S3 or rate limit. An NFS outage, an S3 outage or a server reboot does not require starting over: the copy resumes at the exact part.</p>
+<h2 id="7-handle-failures">7. Handle failures</h2>
+<p>The <strong>Files</strong> tab, filter <strong>Failed</strong>, lists the files that were not copied. Each one has a sheet with the cause and the command to run, often a missing read permission. Then use <strong>Retry failures</strong>.</p>
+<h2 id="8-final-pass-and-switch">8. Final pass and switch</h2>
+<ol>
+<li>Stop writes to the share (maintenance window, read-only export).</li>
+<li>Start the task again: only new or modified files are sent.</li>
+<li>Check that the task has 0 failures and 0 remaining files, then save the <strong>Report</strong> as PDF.</li>
+<li>Point the applications to S3. Keep the NFS share read-only for a while before removing it.</li>
+</ol>
+<h2 id="what-s3-does-not-keep">What S3 does not keep</h2>
+<ul>
+<li>S3 sets the date of each object to the day it was sent. The original modification date is stored in the object metadata (<code>x-amz-meta-mtime</code>), in the format rclone uses.</li>
+<li>The owner and permissions are kept as metadata; S3 does not apply them. NFSv4 and SMB ACLs are not copied. Access rights must be set up again with bucket policies.</li>
+<li>Links and special files are not copied as such. They are reported.</li>
+</ul>
+<h2 id="choosing-another-tool">Choosing another tool</h2>
+<p>any2s3 runs on a single server. For billions of files, or SMB ACLs to preserve, a commercial product is a better fit: see the <a href="nfs-to-s3-tools.html">comparison</a>.</p>
+</main>
+<footer>MIT license. Source code, releases and issues on <a href="https://github.com/Wajdiaoun/any2s3">GitHub</a>.</footer>
+</body>
+</html>

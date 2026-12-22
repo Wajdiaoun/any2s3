@@ -1,14 +1,19 @@
-# <img src="docs/images/logo.svg" alt="" width="44" align="absmiddle"> any2s3
+# <img src="docs/images/logo.svg" alt="" width="44" align="absmiddle"> any2s3: NFS, SMB and S3 to S3 migration tool
 
 [![Tests](https://github.com/Wajdiaoun/any2s3/actions/workflows/tests.yml/badge.svg)](https://github.com/Wajdiaoun/any2s3/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 🇬🇧 English | 🇫🇷 [Français](README.fr.md)
 
-Migrates data to S3 storage (Scality RING / ARTESCA, MinIO, Ceph, AWS…), from files (NFS, mounted SMB, local disk) or **from another S3** (one bucket or provider to another), **without data loss and with no file size limit in the tool**: part-level resume after a crash, end-to-end integrity checks, time-based bandwidth scheduling, proxy support, exportable profiles, a web interface and a command line, **in English or French**.
+**Migrate NFS, SMB and S3 data to S3 storage** (Scality RING / ARTESCA, MinIO, Ceph, AWS…) from a web interface or the command line, **without data loss and with no file size limit in the tool**: part-level resume after a crash, end-to-end integrity checks, bandwidth schedule, proxy support, activity dashboards and a PDF migration report. One offline RPM for RHEL 9 and Rocky Linux 9, in English and French.
+
+![any2s3 dashboard: running tasks, activity over the last 24 hours, latest runs and server resources](docs/images/tests/tableau-en.png)
+
+- [How to migrate NFS files to S3, step by step](docs/MIGRATE-NFS-TO-S3.md)
+- [Test cases with screenshots](docs/TEST-CASES.md)
+- [Comparison with rclone, AWS DataSync, Datadobi and others](docs/COMPARISON.md)
+- [Download](https://github.com/Wajdiaoun/any2s3/releases/latest) · [Changelog](CHANGELOG.md) (in French)
 
 > **any2s3 was called nfs2s3** up to 0.6. Installing the any2s3 RPM on an nfs2s3 server replaces it and takes over its user (same UID/GID and groups), settings, accounts, encrypted secrets, copy journals and running jobs; the `nfs2s3` command, the `nfs2s3` service name, `NFS2S3_*` variables and old paths keep working (see [Upgrading from nfs2s3](#upgrading-from-nfs2s3)).
-
-> Version 0.11: activity dashboards, task analysis, what limits the copy, run comparison, PDF report ([Monitoring](#monitoring)). 0.10: English interface, messages and logs ([Languages](#languages)), consistent units, phone layout, simpler profile form. 0.9: per-file sheet with incident history, explanation and read test; compressed logs searchable across runs. 0.8: S3 source. Upcoming features are described in the [design document](docs/CONCEPTION.md) (in French).
 
 ## Guarantees
 
@@ -27,7 +32,7 @@ File size: the part size grows automatically to stay under 10,000 parts (about 5
 One self-contained RPM: all Python dependencies are bundled, no internet access is needed.
 
 ```bash
-sudo dnf install ./any2s3-0.11.0-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
+sudo dnf install ./any2s3-0.11.1-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
 sudo any2s3 user add admin --role admin            # web interface account
 sudo systemctl enable --now any2s3                 # web interface on http://127.0.0.1:8080
 ```

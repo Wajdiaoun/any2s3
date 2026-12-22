@@ -1,14 +1,19 @@
-# <img src="docs/images/logo.svg" alt="" width="44" align="absmiddle"> any2s3
+# <img src="docs/images/logo.svg" alt="" width="44" align="absmiddle"> any2s3 : outil de migration NFS, SMB et S3 vers S3
 
 [![Tests](https://github.com/Wajdiaoun/any2s3/actions/workflows/tests.yml/badge.svg)](https://github.com/Wajdiaoun/any2s3/actions/workflows/tests.yml) [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 🇬🇧 [English](README.md) | 🇫🇷 Français
 
+**Migrer des données NFS, SMB et S3 vers un stockage S3** (Scality RING / ARTESCA, MinIO, Ceph, AWS…) depuis une interface web ou en ligne de commande, **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la partie près, vérification d'intégrité de bout en bout, planning du débit, proxy, tableaux de bord et rapport de migration en PDF. Un seul RPM hors ligne pour RHEL 9 et Rocky Linux 9, en français et en anglais.
+
+![Tableau de bord any2s3 : tâches, activité, derniers lancements et ressources du serveur](docs/images/tests/tableau-fr.png)
+
+- [Migrer des fichiers NFS vers S3, étape par étape](docs/MIGRER-NFS-VERS-S3.md)
+- [Cas de test avec captures d'écran](docs/CAS-DE-TEST.md)
+- [Comparaison avec rclone, AWS DataSync, Datadobi et d'autres](docs/COMPARAISON.md)
+- [Télécharger](https://github.com/Wajdiaoun/any2s3/releases/latest) · [Historique des versions](CHANGELOG.md) · [Document de conception](docs/CONCEPTION.md)
+
 > **any2s3 s'appelait nfs2s3** jusqu'à la version 0.6. Le nouveau nom annonce la suite : d'autres types de sources que NFS (SMB/CIFS, S3 vers S3). Une installation nfs2s3 se met à jour en installant simplement le RPM any2s3 (voir [Mise à jour depuis nfs2s3](#mise-à-jour-depuis-nfs2s3)) ; la commande `nfs2s3`, le service `nfs2s3`, les variables `NFS2S3_*` et les anciens chemins continuent de fonctionner.
-
-Migre des données vers un stockage S3 (Scality RING / ARTESCA, MinIO, Ceph, AWS…), depuis des fichiers (NFS, SMB monté, disque local) ou **depuis un autre S3** (d'un bucket ou d'un fournisseur à un autre), **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
-
-> Version 0.11 : tableaux de bord d'activité, analyse d'une tâche, ce qui limite la copie, comparaison des lancements, rapport PDF ([Supervision](#supervision)). Version 0.10 : interface, messages et journaux **en anglais** au choix ([Langues](#langues)), unités cohérentes, affichage sur téléphone, formulaire du profil simplifié. Version 0.9 : fiche de chaque fichier (historique des incidents, explication, test de lecture), journaux compressés et recherche dans tous les lancements. Version 0.8 : source S3 (bucket vers bucket). Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -66,7 +71,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf any2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./any2s3-0.11.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./any2s3-0.11.1-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo any2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now any2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -80,7 +85,7 @@ Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun
 Sur un serveur où nfs2s3 (0.6 ou avant, RPM, ISO ou OVA) est installé, il suffit d'installer le RPM any2s3 :
 
 ```bash
-sudo dnf install ./any2s3-0.11.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
+sudo dnf install ./any2s3-0.11.1-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
 ```
 
 Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :

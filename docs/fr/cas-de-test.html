@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cas de test de any2s3, avec captures d&#x27;écran</title>
+<meta name="description" content="21 cas de test automatiques de l&#x27;outil de migration S3 any2s3, avec leurs captures : coupures, reprise, limite de débit, fichiers illisibles, rapport.">
+<link rel="canonical" href="https://wajdiaoun.github.io/any2s3/fr/cas-de-test.html">
+<link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/test-cases.html">
+<link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/cas-de-test.html">
+<link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/test-cases.html">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="any2s3">
+<meta property="og:title" content="Cas de test de any2s3, avec captures d&#x27;écran">
+<meta property="og:description" content="21 cas de test automatiques de l&#x27;outil de migration S3 any2s3, avec leurs captures : coupures, reprise, limite de débit, fichiers illisibles, rapport.">
+<meta property="og:url" content="https://wajdiaoun.github.io/any2s3/fr/cas-de-test.html">
+<meta property="og:locale" content="fr_FR">
+<meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
+<meta property="og:image:width" content="1280"><meta property="og:image:height" content="640">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="../images/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="../site.css">
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "fr", "url": "https://wajdiaoun.github.io/any2s3/fr/cas-de-test.html", "description": "21 cas de test automatiques de l'outil de migration S3 any2s3, avec leurs captures : coupures, reprise, limite de débit, fichiers illisibles, rapport.", "@type": "TechArticle", "headline": "Cas de test de any2s3, avec captures d'écran", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "author": {"@type": "Person", "name": "Wajdiaoun", "url": "https://github.com/Wajdiaoun"}}</script>
+</head>
+<body>
+<a class="skip" href="#content">Aller au contenu</a>
+<header><div class="bar"><a class="brand" href="./"><img src="../images/logo.svg" alt="" width="30" height="30">any2s3</a>
+<nav><a href="migrer-nfs-vers-s3.html">Guide</a><a href="cas-de-test.html" aria-current=page>Cas de test</a><a href="outils-nfs-vers-s3.html">Comparatif</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="../test-cases.html" hreflang="en" lang="en">English</a></nav></div></header>
+<main id="content" class="tests">
+<h1>Cas de test de any2s3</h1>
+<p class="lead">Chacun des 21 cas ci-dessous est un test automatique, rejoué avant chaque version dans un vrai navigateur, avec un vrai serveur any2s3 et deux serveurs S3 de test différents. Les captures sont prises pendant ces tests, sur de petites données d&#x27;essai : les débits affichés ne sont pas des mesures de performance.</p>
+<h2>Sommaire</h2>
+<ol class="toc">
+<li><a href="#connexion">Connexion refusée avec un mauvais mot de passe</a></li>
+<li><a href="#test-echec">Test de connexion : adresse S3 injoignable</a></li>
+<li><a href="#test-ok">Test de connexion : tout est prêt</a></li>
+<li><a href="#copie">Copie complète d&#x27;un répertoire vers S3</a></li>
+<li><a href="#fichiers">Heure de copie de chaque fichier</a></li>
+<li><a href="#en-cours">Suivi en direct d&#x27;une copie bridée</a></li>
+<li><a href="#pause">Mise en pause et reprise</a></li>
+<li><a href="#arret">Arrêt propre, reprenable</a></li>
+<li><a href="#coupure">La source disparaît pendant la copie</a></li>
+<li><a href="#coupure-bilan">Retour de la source : reprise automatique</a></li>
+<li><a href="#s3-s3">Copie d&#x27;un bucket S3 vers un autre</a></li>
+<li><a href="#fiche">Fichier illisible : la cause et la solution</a></li>
+<li><a href="#journaux">Recherche dans les journaux de tous les lancements</a></li>
+<li><a href="#destination">Destination modifiée après une copie</a></li>
+<li><a href="#planning">Débit limité pendant les heures de bureau</a></li>
+<li><a href="#frein">Ce qui limite la copie, en direct</a></li>
+<li><a href="#zoom">Courbe de débit : zoom et export</a></li>
+<li><a href="#analyse">Analyse de la migration</a></li>
+<li><a href="#rapport">Rapport de migration à imprimer ou en PDF</a></li>
+<li><a href="#tableau">Tableau de bord de toutes les tâches</a></li>
+<li><a href="#audit">Clés S3 chiffrées et journal d&#x27;audit</a></li>
+</ol>
+<section class="case" id="connexion"><h2>1. Connexion refusée avec un mauvais mot de passe</h2><p>S&#x27;assurer que l&#x27;interface n&#x27;est accessible qu&#x27;avec un compte.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Ouvrir l&#x27;interface</li><li>Saisir un utilisateur existant et un mauvais mot de passe</li><li>Se connecter</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Message « identifiant ou mot de passe incorrect »</li><li>Le bon mot de passe ouvre ensuite le tableau de bord</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/connexion-fr.png"><img src="../images/tests/connexion-fr.png" alt="Connexion refusée avec un mauvais mot de passe" width="900" height="500" loading="lazy"></a></figure></section>
+<section class="case" id="test-echec"><h2>2. Test de connexion : adresse S3 injoignable</h2><p>Savoir en quelques secondes pourquoi le S3 ne répond pas, sans bouton bloqué.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Créer un profil avec un port S3 fermé</li><li>Cliquer sur « Tester »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Réponse en moins de 12 secondes</li><li>L&#x27;étape « Port TCP » est en échec, avec un conseil</li><li>Les étapes suivantes sont indiquées comme non testées</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/test-echec-fr.png"><img src="../images/tests/test-echec-fr.png" alt="Test de connexion : adresse S3 injoignable" width="1440" height="1180" loading="lazy"></a></figure></section>
+<section class="case" id="test-ok"><h2>3. Test de connexion : tout est prêt</h2><p>Vérifier la source, le réseau, les droits et l&#x27;écriture avant de lancer une vraie copie.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Corriger l&#x27;adresse du S3</li><li>Relancer le test</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>« Tout est prêt »</li><li>Les 9 vérifications applicables réussissent, aucune en échec</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/test-ok-fr.png"><img src="../images/tests/test-ok-fr.png" alt="Test de connexion : tout est prêt" width="1440" height="1180" loading="lazy"></a></figure></section>
+<section class="case" id="copie"><h2>4. Copie complète d&#x27;un répertoire vers S3</h2><p>Copier 31 fichiers, dont un de 9 Mio envoyé en plusieurs parties.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Ouvrir la tâche</li><li>Cliquer sur « Lancer »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>État « Terminée », aucun échec</li><li>Le bucket contient exactement 31 objets</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/copie-fr.png"><img src="../images/tests/copie-fr.png" alt="Copie complète d&#x27;un répertoire vers S3" width="1440" height="1471" loading="lazy"></a></figure></section>
+<section class="case" id="fichiers"><h2>5. Heure de copie de chaque fichier</h2><p>Retrouver un fichier et savoir quand il a été copié.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Onglet « Fichiers »</li><li>Rechercher « f1 »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>11 fichiers trouvés (f1, f10 à f19), et eux seuls</li><li>Taille, dates, durée, débit et statut de chacun</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/fichiers-fr.png"><img src="../images/tests/fichiers-fr.png" alt="Heure de copie de chaque fichier" width="1440" height="975" loading="lazy"></a></figure></section>
+<section class="case" id="en-cours"><h2>6. Suivi en direct d&#x27;une copie bridée</h2><p>Voir ce qui se passe pendant la copie : étape, débit, fichiers en cours, fin estimée.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Limiter le débit à 1 Mio/s</li><li>Lancer la copie</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>État « Bridée », étape « Copie »</li><li>Le fichier en cours d&#x27;envoi et le débit actuel sont affichés</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_pause_resume_stop_from_ui</code></a></p>
+<figure><a href="../images/tests/en-cours-fr.png"><img src="../images/tests/en-cours-fr.png" alt="Suivi en direct d&#x27;une copie bridée" width="1440" height="1714" loading="lazy"></a></figure></section>
+<section class="case" id="pause"><h2>7. Mise en pause et reprise</h2><p>Libérer le réseau un moment sans perdre le travail fait.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Cliquer sur « Pause » pendant la copie</li><li>Cliquer sur « Reprendre »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>État « En pause », puis de nouveau « Bridée »</li><li>La partie déjà commencée se termine sans dépasser le débit fixé (test_pause_never_speeds_up_uploads_in_progress)</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_pause_resume_stop_from_ui</code></a></p>
+<figure><a href="../images/tests/pause-fr.png"><img src="../images/tests/pause-fr.png" alt="Mise en pause et reprise" width="1440" height="1130" loading="lazy"></a></figure></section>
+<section class="case" id="arret"><h2>8. Arrêt propre, reprenable</h2><p>Arrêter une copie sans repartir de zéro ensuite.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Cliquer sur « Arrêter » pendant l&#x27;envoi d&#x27;un gros fichier</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>État « Interrompue »</li><li>Les 32 fichiers restants sont comptés, y compris celui interrompu en plein envoi</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_pause_resume_stop_from_ui</code></a></p>
+<figure><a href="../images/tests/arret-fr.png"><img src="../images/tests/arret-fr.png" alt="Arrêt propre, reprenable" width="1440" height="940" loading="lazy"></a></figure></section>
+<section class="case" id="coupure"><h2>9. La source disparaît pendant la copie</h2><p>Un serveur NFS qui s&#x27;arrête ne doit ni mettre les fichiers en échec, ni arrêter la tâche.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Lancer la copie</li><li>Rendre le répertoire source introuvable</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Bandeau « La source ne répond plus », avec la reprise automatique annoncée</li><li>État « Source indisponible »</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_source_outage_from_ui</code></a></p>
+<figure><a href="../images/tests/coupure-fr.png"><img src="../images/tests/coupure-fr.png" alt="La source disparaît pendant la copie" width="1440" height="1240" loading="lazy"></a></figure></section>
+<section class="case" id="coupure-bilan"><h2>10. Retour de la source : reprise automatique</h2><p>La copie repart seule et garde la trace de la coupure.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Remettre le répertoire source en place</li><li>Ne rien faire d&#x27;autre</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>La tâche se termine sans intervention</li><li>La coupure figure dans le bilan du lancement</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_source_outage_from_ui</code></a></p>
+<figure><a href="../images/tests/coupure-bilan-fr.png"><img src="../images/tests/coupure-bilan-fr.png" alt="Retour de la source : reprise automatique" width="1440" height="1040" loading="lazy"></a></figure></section>
+<section class="case" id="s3-s3"><h2>11. Copie d&#x27;un bucket S3 vers un autre</h2><p>Migrer d&#x27;un stockage S3 à un autre avec la même interface.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Choisir « Stockage S3 » comme source</li><li>Tester, puis lancer</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>21 objets copiés</li><li>Type de contenu et date d&#x27;origine conservés</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_s3_source_from_ui</code></a></p>
+<figure><a href="../images/tests/s3-s3-fr.png"><img src="../images/tests/s3-s3-fr.png" alt="Copie d&#x27;un bucket S3 vers un autre" width="1440" height="1475" loading="lazy"></a></figure></section>
+<section class="case" id="fiche"><h2>12. Fichier illisible : la cause et la solution</h2><p>Comprendre pourquoi un fichier n&#x27;a pas été copié.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Copier un répertoire dont un fichier refuse la lecture</li><li>Ouvrir la fiche du fichier</li><li>Cliquer sur « Tester la lecture »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Explication « Lecture refusée au compte du service » et commande à lancer</li><li>Le test montre l&#x27;étape en échec : « Ouverture en lecture »</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_failed_file_sheet_and_log_search</code></a></p>
+<figure><a href="../images/tests/fiche-fr.png"><img src="../images/tests/fiche-fr.png" alt="Fichier illisible : la cause et la solution" width="1440" height="900" loading="lazy"></a></figure></section>
+<section class="case" id="journaux"><h2>13. Recherche dans les journaux de tous les lancements</h2><p>Retrouver les traces d&#x27;un fichier, même des semaines plus tard.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Onglet « Journal d&#x27;activité », « Tous les lancements »</li><li>Rechercher « secret.pdf »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Seulement les 2 lignes de ce fichier</li><li>Le même résultat dans l&#x27;export</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_failed_file_sheet_and_log_search</code></a></p>
+<figure><a href="../images/tests/journaux-fr.png"><img src="../images/tests/journaux-fr.png" alt="Recherche dans les journaux de tous les lancements" width="1440" height="900" loading="lazy"></a></figure></section>
+<section class="case" id="destination"><h2>14. Destination modifiée après une copie</h2><p>Ne jamais croire copiés des fichiers qui ne sont pas dans le nouveau bucket.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Changer le préfixe de destination</li><li>Cliquer sur « Lancer / reprendre »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>La question est posée, avec l&#x27;avant et l&#x27;après</li><li>« Repartir de zéro » recopie les 31 fichiers vers la nouvelle destination</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/destination-fr.png"><img src="../images/tests/destination-fr.png" alt="Destination modifiée après une copie" width="1440" height="900" loading="lazy"></a></figure></section>
+<section class="case" id="planning"><h2>15. Débit limité pendant les heures de bureau</h2><p>Laisser le réseau aux utilisateurs la journée.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Dessiner une plage le mardi de 8 h à 19 h</li><li>Fixer 20 Mo/s et enregistrer</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Le profil contient exactement cette plage</li><li>L&#x27;heure de fin est recalculée en tenant compte du planning</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/planning-fr.png"><img src="../images/tests/planning-fr.png" alt="Débit limité pendant les heures de bureau" width="1440" height="999" loading="lazy"></a></figure></section>
+<section class="case" id="frein"><h2>16. Ce qui limite la copie, en direct</h2><p>Savoir s&#x27;il faut regarder la source, le réseau, le S3 ou le réglage du débit.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Limiter le débit</li><li>Lancer la copie</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>« La limite de débit freine la copie », affiché pendant la copie</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="../images/tests/frein-fr.png"><img src="../images/tests/frein-fr.png" alt="Ce qui limite la copie, en direct" width="1440" height="1714" loading="lazy"></a></figure></section>
+<section class="case" id="zoom"><h2>17. Courbe de débit : zoom et export</h2><p>Examiner une période précise et réutiliser les chiffres.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Exporter la courbe en CSV et en PNG</li><li>Glisser la souris sur une période</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Le volume recalculé depuis le CSV correspond au volume copié, à 2 % près</li><li>La période agrandie n&#x27;affiche que ses propres mesures</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="../images/tests/zoom-fr.png"><img src="../images/tests/zoom-fr.png" alt="Courbe de débit : zoom et export" width="1440" height="1160" loading="lazy"></a></figure></section>
+<section class="case" id="analyse"><h2>18. Analyse de la migration</h2><p>Voir où en est chaque répertoire, et quels fichiers prennent du temps.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Onglet « Analyse » de la tâche</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Le répertoire « docs » : 30 fichiers, 100 % copiés</li><li>Un clic sur un fichier ouvre sa fiche</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="../images/tests/analyse-fr.png"><img src="../images/tests/analyse-fr.png" alt="Analyse de la migration" width="1440" height="1479" loading="lazy"></a></figure></section>
+<section class="case" id="rapport"><h2>19. Rapport de migration à imprimer ou en PDF</h2><p>Remettre une preuve de fin de migration.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Cliquer sur « Rapport »</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Verdict « Migration complète » et contrôle d&#x27;intégrité indiqué</li><li>Menu et boutons absents à l&#x27;impression</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="../images/tests/rapport-fr.png"><img src="../images/tests/rapport-fr.png" alt="Rapport de migration à imprimer ou en PDF" width="1440" height="1953" loading="lazy"></a></figure></section>
+<section class="case" id="tableau"><h2>20. Tableau de bord de toutes les tâches</h2><p>Suivre l&#x27;activité sur 6 heures à 90 jours, et l&#x27;état du serveur.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Ouvrir le tableau de bord</li><li>Changer de période, exporter en CSV</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>Le total exporté est égal, à l&#x27;octet près, à la taille des objets dans le bucket</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_supervision_screens</code></a></p>
+<figure><a href="../images/tests/tableau-fr.png"><img src="../images/tests/tableau-fr.png" alt="Tableau de bord de toutes les tâches" width="1440" height="1375" loading="lazy"></a></figure></section>
+<section class="case" id="audit"><h2>21. Clés S3 chiffrées et journal d&#x27;audit</h2><p>Protéger les clés, et savoir qui a fait quoi.</p><div class="cols"><div>
+<h3>Étapes</h3><ol><li>Enregistrer une clé S3 dans « Secrets »</li><li>Ouvrir le journal d&#x27;audit</li></ol></div><div>
+<h3>Vérifié automatiquement</h3><ul><li>La clé secrète n&#x27;est jamais réaffichée</li><li>L&#x27;enregistrement figure dans le journal d&#x27;audit</li></ul></div></div>
+<p class="ref">Test : <a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/e2e/test_ui.py"><code>test_full_journey</code></a></p>
+<figure><a href="../images/tests/audit-fr.png"><img src="../images/tests/audit-fr.png" alt="Clés S3 chiffrées et journal d&#x27;audit" width="1440" height="911" loading="lazy"></a></figure></section>
+<h2>Tests sans écran</h2><p>Une sélection des tests du moteur et de l'API. L'installation du RPM, la mise à jour depuis nfs2s3 0.6 et la désinstallation sont testées dans Rocky Linux 9 par <a href="https://github.com/Wajdiaoun/any2s3/blob/main/packaging/rpm/test-upgrade.sh">test-upgrade.sh</a>.</p>
+<div class="table" tabindex="0"><table><thead><tr><th>Situation</th><th>Test</th></tr></thead><tbody>
+<tr><td>Copie tuée par <code>kill -9</code>, puis relancée : les parties déjà envoyées ne sont pas renvoyées</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_crash.py"><code>test_kill9_then_resume_without_resending</code></a></td></tr>
+<tr><td>Redémarrage du service pendant une copie : la tâche reprend seule</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_web.py"><code>test_jobs_resume_after_service_restart</code></a></td></tr>
+<tr><td>Fichier de plus de 5 Gio, la limite S3 d'un envoi simple</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_big.py"><code>test_file_larger_than_5gib</code></a></td></tr>
+<tr><td>Le S3 de destination tombe, puis revient : attente, puis reprise</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_reprise.py"><code>test_s3_outage_waits_then_resumes</code></a></td></tr>
+<tr><td>Réseau instable : la copie va au bout</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_flaky_network_still_completes</code></a></td></tr>
+<tr><td>Fichier modifié pendant sa copie : jamais marqué comme copié</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_source_modified_during_copy_is_not_validated</code></a></td></tr>
+<tr><td>S3 derrière un proxy avec authentification</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_http_proxy_with_auth_and_no_proxy</code></a></td></tr>
+<tr><td>Montage NFS figé : l'outil ne se bloque pas avec lui</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_reprise.py"><code>test_stuck_mount_never_blocks</code></a></td></tr>
+<tr><td>Limite de débit respectée</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_copy.py"><code>test_rate_limit_is_respected</code></a></td></tr>
+<tr><td>Rôles et protection des requêtes de l'interface</td><td><a href="https://github.com/Wajdiaoun/any2s3/blob/main/tests/integration/test_web.py"><code>test_auth_roles_and_csrf</code></a></td></tr>
+</tbody></table></div><h2>Rejouer les tests</h2><pre><code>pip install -e &quot;.[web,test]&quot;
+(cd web &amp;&amp; npm ci &amp;&amp; npm run build)
+python3 -m pytest
+ANY2S3_UI_SHOTS=/tmp/captures python3 -m pytest tests/e2e</code></pre>
+</main>
+<footer>Licence MIT. Code source, versions et signalements sur <a href="https://github.com/Wajdiaoun/any2s3">GitHub</a>.</footer>
+</body>
+</html>
