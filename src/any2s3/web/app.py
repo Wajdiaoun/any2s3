@@ -30,7 +30,9 @@ from ..scheduler import Schedule
 from ..secrets import SecretStore
 from ..units import parse_rate, rate_problem
 from .jobs import JobManager
+from .overview import overview
 from .store import ROLES, ProfileStore, ServerConfig, ServerDB, User
+from .system import SystemMonitor
 
 log = logging.getLogger(__name__)
 
@@ -99,12 +101,16 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     secrets_store = SecretStore(state)
     profiles = ProfileStore(state / "profiles")
     jobs = JobManager(state, secrets_store, client_factory=client_factory)
+    system = SystemMonitor(state)
 
     @asynccontextmanager
     async def lifespan(_app):
+        jobs.backfill_activity()   # avant toute reprise : les lancements passés d'abord
+        system.start()
         if cfg.resume_on_start:
             jobs.resume_interrupted(profiles)
         yield
+        system.stop()
         jobs.stop_all()
         db.close()
 
@@ -445,6 +451,22 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         stamp = datetime.now().strftime("%Y%m%d-%H%M")
         return StreamingResponse(jobs.files_csv(name, _statuses(status), q[:200]), media_type="text/csv; charset=utf-8",
                                  headers={"Content-Disposition": tr('attachment; filename="{name}-fichiers-{stamp}.csv"', name=name, stamp=stamp)})
+
+    @app.get("/api/overview")
+    def activity_overview(period: Literal["6h", "24h", "7d", "30d", "90d"] = "24h", job: str = "",
+                          user: User = Depends(viewer)):
+        """Activité de toutes les tâches (ou d'une seule) sur une période : volumes, fichiers, lancements."""
+        return overview(jobs.activity, period, job=job or None)
+
+    @app.get("/api/system")
+    def system_view(user: User = Depends(viewer)):
+        """Ressources du serveur sur les deux dernières heures (un point toutes les 10 s)."""
+        return system.view()
+
+    @app.get("/api/jobs/{name}/insights")
+    def job_insights(name: str, user: User = Depends(viewer)):
+        """Répartition des fichiers par taille, type, répertoire et âge ; causes d'échec ; fichiers les plus longs."""
+        return jobs.insights(name, source_kind=get_profile(name).source.type)
 
     @app.get("/api/jobs/{name}/runs")
     def job_runs(name: str, user: User = Depends(viewer)):

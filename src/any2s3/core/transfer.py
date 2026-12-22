@@ -24,6 +24,7 @@ import random
 import threading
 import time
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 from botocore.exceptions import (
@@ -134,6 +135,33 @@ class Stats:
         self.inflight: dict[int, int] = {}   # octets confirmés des fichiers en cours
         self.net_failures_in_a_row = 0       # coupe-circuit : S3 injoignable
         self.last_event = time.time()        # dernière activité (preuve de vie affichée)
+        # où passe le temps des fils de copie (secondes cumulées) : lecture de la source, envoi au S3,
+        # attente de la limite de débit, attente de mémoire, requêtes S3 de contrôle
+        self.io = {"read": 0.0, "send": 0.0, "throttle": 0.0, "memory": 0.0, "control": 0.0}
+
+    def spent(self, kind: str, seconds: float) -> None:
+        with self._lock:
+            self.io[kind] += max(0.0, seconds)
+
+    @contextmanager
+    def timed(self, kind: str):
+        t0 = time.monotonic()
+        try:
+            yield
+        finally:
+            self.spent(kind, time.monotonic() - t0)
+
+    def sending(self, body, t0: float) -> None:
+        """Temps d'un envoi : l'attente de la limite de débit et la lecture en flux sont comptées à part."""
+        total = time.monotonic() - t0
+        with self._lock:
+            self.io["throttle"] += body.waited
+            self.io["read"] += body.read_seconds
+            self.io["send"] += max(0.0, total - body.waited - body.read_seconds)
+
+    def io_view(self) -> dict:
+        with self._lock:
+            return {k: round(v, 3) for k, v in self.io.items()}
 
     @property
     def active(self) -> dict[int, str]:
@@ -453,7 +481,8 @@ class Uploader:
         upload = self.j.get_upload(row.id)
         if upload is None and cfg.overwrite != "always":
             self.stats.step(row.id, "compare")
-            verdict = self._compare_existing(row)
+            with self.stats.timed("control"):
+                verdict = self._compare_existing(row)
             if verdict == "same":
                 self.j.set_status(row.id, J.SKIPPED, None, started=t0)
                 self.stats.add(files_skipped=1, bytes_done=row.size)
@@ -468,7 +497,8 @@ class Uploader:
             sha256, etag = self._put_multipart(row, h, upload)
 
         h.check_unchanged()
-        self._verify(row, sha256)
+        with self.stats.timed("control"):
+            self._verify(row, sha256)
         self.j.set_status(row.id, J.DONE, None, sha256=sha256, etag=etag, started=t0)
         self.stats.add(files_done=1, bytes_done=row.size)
         return J.DONE
@@ -515,13 +545,15 @@ class Uploader:
         self.stats.step(row.id, "wait")
         if not self.limiter.wait_not_paused(self.stop):
             raise Interrupted()
-        if not self.budget.acquire(row.size, self.stop):
-            raise Interrupted()
+        with self.stats.timed("memory"):
+            if not self.budget.acquire(row.size, self.stop):
+                raise Interrupted()
         self.stats.step(row.id, "read")
         try:
-            data = h.read_exact(row.size, 0) if row.size else b""
-            md5 = hashlib.md5(data).hexdigest()
-            sha256 = hashlib.sha256(data).hexdigest() if need_sha else None
+            with self.stats.timed("read"):
+                data = h.read_exact(row.size, 0) if row.size else b""
+                md5 = hashlib.md5(data).hexdigest()
+                sha256 = hashlib.sha256(data).hexdigest() if need_sha else None
             if sha256:
                 self.j.set_sha256(row.id, sha256)
 
@@ -530,10 +562,12 @@ class Uploader:
 
             def send():
                 body = ThrottledReader(self.limiter, data=data, on_read=lambda n: self.stats.sent(row.id, n))
+                ts = time.monotonic()
                 try:
                     return self.s3.put_object(Bucket=self.bucket, Key=row.key, Body=body, ContentLength=row.size,
                                               ContentMD5=_md5_b64(md5), Metadata=meta, **self._extra(h))
                 finally:
+                    self.stats.sending(body, ts)
                     body.close()
 
             resp = self._call(f"PUT {row.key}", send)
@@ -628,9 +662,11 @@ class Uploader:
         planned: dict[int, tuple[int, str]] = {}
         if upload is None:
             if need_sha:
-                sha256 = self._prehash(row, h, part_size)
-            resp = self._call(f"CREATE {row.key}", self.s3.create_multipart_upload, Bucket=self.bucket,
-                              Key=row.key, Metadata=self._metadata(h, sha256), **self._extra(h))
+                with self.stats.timed("read"):
+                    sha256 = self._prehash(row, h, part_size)
+            with self.stats.timed("control"):
+                resp = self._call(f"CREATE {row.key}", self.s3.create_multipart_upload, Bucket=self.bucket,
+                                  Key=row.key, Metadata=self._metadata(h, sha256), **self._extra(h))
             upload = J.UploadRow(resp["UploadId"], part_size, row.size, row.mtime_ns)
             self.j.start_upload(row.id, upload.upload_id, part_size, row.size, row.mtime_ns)
             if h.version is not None:
@@ -657,9 +693,11 @@ class Uploader:
             buffered = length <= self.budget.total
             data = None
             if buffered:
-                if not self.budget.acquire(length, self.stop):
-                    raise Interrupted()
+                with self.stats.timed("memory"):
+                    if not self.budget.acquire(length, self.stop):
+                        raise Interrupted()
             try:
+                tr0 = time.monotonic()
                 if buffered:
                     data = h.read_exact(length, offset)
                     md5 = hashlib.md5(data).hexdigest()
@@ -673,6 +711,7 @@ class Uploader:
                         m.update(b)
                         pos += len(b)
                     md5 = m.hexdigest()
+                self.stats.spent("read", time.monotonic() - tr0)
                 if planned and planned.get(n, (None, None))[1] != md5:
                     raise SourceChanged(tr("part {n} relue différemment pendant l'envoi : fichier modifié", n=n))
 
@@ -682,11 +721,13 @@ class Uploader:
                     else:
                         body = ThrottledReader(self.limiter, reader=h, offset=offset, length=length,
                                                on_read=on_sent)
+                    ts = time.monotonic()
                     try:
                         return self.s3.upload_part(Bucket=self.bucket, Key=row.key, UploadId=upload.upload_id,
                                                    PartNumber=n, Body=body, ContentLength=length,
                                                    ContentMD5=_md5_b64(md5))
                     finally:
+                        self.stats.sending(body, ts)
                         body.close()
 
                 resp = self._call(f"PART {n}/{n_parts} {row.key}", send)
@@ -731,10 +772,11 @@ class Uploader:
         md5_concat = b"".join(bytes.fromhex(parts[n][1]) for n in range(1, n_parts + 1))
         expected = f"{hashlib.md5(md5_concat).hexdigest()}-{n_parts}"
         try:
-            resp = self._call(f"COMPLETE {row.key}", self.s3.complete_multipart_upload, Bucket=self.bucket,
-                              Key=row.key, UploadId=upload.upload_id,
-                              MultipartUpload={"Parts": [{"PartNumber": n, "ETag": f'"{parts[n][2]}"'}
-                                                         for n in range(1, n_parts + 1)]})
+            with self.stats.timed("control"):
+                resp = self._call(f"COMPLETE {row.key}", self.s3.complete_multipart_upload, Bucket=self.bucket,
+                                  Key=row.key, UploadId=upload.upload_id,
+                                  MultipartUpload={"Parts": [{"PartNumber": n, "ETag": f'"{parts[n][2]}"'}
+                                                             for n in range(1, n_parts + 1)]})
             etag = _etag(resp.get("ETag"))
         except UploadLost:
             # La réponse d'un assemblage réussi a pu se perdre : on vérifie l'objet.

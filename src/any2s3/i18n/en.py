@@ -1023,4 +1023,9 @@ EN = {
         '  report: {path}',
     '  journal : {path}':
         '  log: {path}',
+    # --- 0.11 (historique d'activité)
+    "historique d'activité non repris : %s":
+        'activity history not imported: %s',
+    "historique d'activité : %d lancement(s) repris des versions précédentes":
+        'activity history: %d run(s) imported from previous versions',
 }

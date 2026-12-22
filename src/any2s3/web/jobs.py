@@ -19,6 +19,8 @@ from pathlib import Path
 from ..core import journal as J
 from dataclasses import asdict
 
+from ..core import activity, insights
+from ..core.diagnose import explain
 from ..core.engine import PHASE_LABELS, Job, JobLocked, TargetMismatch, target_change
 from ..core.keys import display_path
 from ..core.logfiles import forward_lines, matching_lines_reversed, reverse_lines, run_files, run_handler
@@ -83,8 +85,85 @@ class JobManager:
         self._errors: dict[str, str] = {}
         self._lock = threading.Lock()
         self._shutting_down = False
+        self._insights: dict[str, dict] = {}         # nom -> {"data", "sig", "at", "error"}
+        self._computing: dict[str, threading.Thread] = {}
+        self._activity: activity.ActivityStore | None = None
         # les messages de any2s3 sont tous émis ; chaque journal (service, tâche) filtre selon son niveau
         logging.getLogger("any2s3").setLevel(logging.DEBUG)
+
+    # ------------------------------------------------------------ historique d'activité et analyse
+    @property
+    def activity(self) -> activity.ActivityStore:
+        with self._lock:
+            if self._activity is None:
+                self._activity = activity.ActivityStore(self.state_dir)
+            return self._activity
+
+    def backfill_activity(self) -> int:
+        """Reprend les lancements faits par une version précédente dans l'historique d'activité."""
+        try:
+            n = activity.backfill(self.activity, self.state_dir)
+        except (sqlite3.Error, OSError) as exc:
+            log.warning(tr("historique d'activité non repris : %s"), exc)
+            return 0
+        if n:
+            log.info(tr("historique d'activité : %d lancement(s) repris des versions précédentes"), n)
+        return n
+
+    def insights(self, name: str, *, wait: float = 6.0, source_kind: str = "files") -> dict:
+        """Répartitions du suivi d'une tâche. Calcul en arrière-plan, un seul à la fois par tâche, gardé
+        d'autant plus longtemps qu'il a été long (des millions de fichiers) ; `computing` : résultat à venir."""
+        jp = self.journal_path(name)
+        if not jp.exists():
+            return {"data": None, "computing": False, "error": None}
+        with self._lock:
+            c = self._insights.get(name)
+            t = self._computing.get(name)
+            sig = self._journal_signature(jp)
+            fresh = c is not None and (c["sig"] == sig or time.time() - c["at"] < max(5.0, 20 * c["seconds"]))
+            if not fresh and (t is None or not t.is_alive()):
+                t = threading.Thread(target=self._compute_insights, args=(name, jp, sig), name=f"insights-{name}",
+                                     daemon=True)
+                self._computing[name] = t
+                t.start()
+        if not fresh and t is not None:
+            t.join(wait if c is None else 0.5)
+        with self._lock:
+            c = self._insights.get(name)
+            busy = bool(self._computing.get(name) and self._computing[name].is_alive())
+        data = c and c["data"]
+        if data:
+            data = {**data, "slowest": [{**{k: v for k, v in s.items() if k != "relpath"},
+                                         "path": display_path(s["relpath"])} for s in data["slowest"]],
+                    "failures": [{**f, "diagnosis": explain(f["code"], f["message"] or "", source_kind=source_kind)}
+                                 for f in data["failures"]]}
+        return {"data": data, "computing": busy, "error": c and c["error"]}
+
+    @staticmethod
+    def _journal_signature(jp: Path) -> tuple:
+        out = []
+        for f in (jp, Path(str(jp) + "-wal")):
+            try:
+                st = f.stat()
+                out.append((st.st_mtime_ns, st.st_size))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def _compute_insights(self, name: str, jp: Path, sig: tuple) -> None:
+        t0 = time.monotonic()
+        try:   # sous Linux la priorité se règle par fil : l'analyse cède le processeur à la copie
+            os.setpriority(os.PRIO_PROCESS, threading.get_native_id(), 15)
+        except OSError:
+            pass
+        try:
+            data, error = insights.compute(jp), None
+        except (sqlite3.Error, OSError) as exc:
+            data, error = None, str(exc)
+        with self._lock:
+            old = self._insights.get(name)
+            self._insights[name] = {"data": data or (old and old["data"]), "error": error, "sig": sig,
+                                    "at": time.time(), "seconds": time.monotonic() - t0}
 
     def _marker(self, name: str) -> Path:
         return self.state_dir / "jobs" / name / ".running"
@@ -323,6 +402,7 @@ class JobManager:
                 "outages": job.outages,
                 "quick_resume": job.quick_resume,
                 "resilience": job.profile.resilience.model_dump(),
+                "bottleneck": insights.bottleneck(s.io_view()),
             })
             if running and not detail:   # tableau de bord : petite courbe des 2 dernières minutes
                 st["spark"] = [{"t": p["t"], "bps": p["bps"], "throttled": p["throttled"]}
@@ -359,6 +439,7 @@ class JobManager:
                 "files_skipped", "files_failed", "bytes_sent", "bytes_resumed", "avg_bps", "avg_files_per_sec",
                 "peak_bps", "scan_seconds", "copy_seconds", "scan", "outages", "quick_resume")
         out = {k: r.get(k) for k in keys}
+        out["bottleneck"] = insights.bottleneck(r.get("io"))
         if detail:
             out["history"] = r.get("history") or []
             out["phases"] = r.get("phases") or []
