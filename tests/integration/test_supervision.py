@@ -228,3 +228,22 @@ def test_network_counts_physical_cards_once(tmp_path, monkeypatch):
             (net / n / "lower_x").mkdir()
     monkeypatch.setattr(system, "NET", net)
     assert system.interfaces() == ["ens1f0", "ens1f1"] and system.net_bytes() == (150, 2)
+
+
+def test_bottleneck_is_live_and_bounded(tmp_path, make_profile):
+    """Une longue part bridée compte dès maintenant, et le temps mesuré ne dépasse pas celui des fils."""
+    import threading
+    src = tmp_path / "src"
+    write_file(src / "gros.bin", 10 * 1024 * 1024, 1)
+    job = Job(make_profile(src, rate="1MiB/s", workers=2, part_concurrency=2), tmp_path / "state")
+    t = threading.Thread(target=job.run)
+    t.start()
+    time.sleep(5)
+    b, parts = I.bottleneck(job.stats.io_view()), job.stats.activity()
+    assert parts and parts[0]["parts_done"] == 0, "la première part devait être encore en cours"
+    assert b and b["cause"] == "throttle", b
+    job.stop.set()
+    job.limiter.stop()
+    t.join(30)
+    # 2 parts en parallèle + le fil du fichier, sur la durée du lancement
+    assert sum(job.result.io.values()) <= 3 * job.result.seconds + 1 and not job.stats._timing

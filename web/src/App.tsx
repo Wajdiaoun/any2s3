@@ -9,6 +9,7 @@ import Planning from "./pages/Planning";
 import PlanningIndex from "./pages/PlanningIndex";
 import ProfileEdit from "./pages/ProfileEdit";
 import Profiles from "./pages/Profiles";
+import Report from "./pages/Report";
 import { lang, LANGS, remember, t } from "./i18n";
 
 const MeCtx = createContext<Me | null>(null);
@@ -143,6 +144,7 @@ export default function App() {
               <Route path="/planning" element={<PlanningIndex />} />
               <Route path="/profiles/:name/planning" element={<Planning />} />
               <Route path="/jobs/:name" element={<JobPage />} />
+              <Route path="/jobs/:name/rapport" element={<Report />} />
               <Route path="/admin" element={can(me, "admin") ? <Admin /> : <Navigate to="/" />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>

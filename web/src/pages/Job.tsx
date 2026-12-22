@@ -1,12 +1,14 @@
 import { ReactNode, useEffect, useRef, useState } from "react";
-import { Link, useParams } from "react-router-dom";
+import { Link, useParams, useSearchParams } from "react-router-dom";
 import { api, ApiError, FileCheck, FileDetail, FileRow, JobState, LogResult, LogSearch, Outage, ProfileData, RunSummary, TargetInfo } from "../api";
 import { can, useMe } from "../App";
-import { Bar, fmtCounts, Icon, Modal, Status, Tabs, ThroughputChart, usePoll, useToast } from "../components/ui";
+import { RunsCompare, ThroughputChart } from "../components/charts";
+import { BottleneckCard, InsightsTab } from "../components/insights";
+import { Bar, fmtCounts, Icon, Modal, Status, Tabs, usePoll, useToast } from "../components/ui";
 import { ago, clock, count, dateTime, dur, FILE_STATUS, files, int, limit, LOG_LEVELS, num, pct, perSec, size, sourceLabel, speed, STATUS, when } from "../format";
 import { LOCALE, t } from "../i18n";
 
-type Tab = "suivi" | "fichiers" | "journal" | "historique";
+type Tab = "suivi" | "analyse" | "fichiers" | "journal" | "historique";
 
 const enc = encodeURIComponent;
 
@@ -14,7 +16,11 @@ export default function JobPage() {
   const { name = "" } = useParams();
   const me = useMe();
   const toast = useToast();
-  const [tab, setTab] = useState<Tab>("suivi");
+  const [params, setParams] = useSearchParams();
+  const asked = params.get("vue") as Tab | null;
+  const tab: Tab = asked && ["analyse", "fichiers", "journal", "historique"].includes(asked) ? asked : "suivi";
+  const setTab = (v: Tab) => setParams(v === "suivi" ? {} : { vue: v });   // l'onglet est dans l'adresse : lien partageable
+  const [sheet, setSheet] = useState<number | null>(null);
   const [logRun, setLogRun] = useState<string>("");
   const { data: st, reload } = usePoll<JobState>(`/api/jobs/${enc(name)}`, 1500);
   const { data: failed, reload: reloadFailed } = usePoll<FileRow[]>(`/api/jobs/${enc(name)}/files?status=failed&limit=200`, 10000);
@@ -55,8 +61,9 @@ export default function JobPage() {
           <Status status={st.status} />
           {running && !st.outage && <LiveDot last={st.last_activity} />}
         </div>
-        {op && (
-          <div className="btn-row">
+        <div className="btn-row">
+          {hasJournal && <Link className="btn" to={`/jobs/${name}/rapport`}><Icon name="file" />{t("Rapport")}</Link>}
+          {op && <>
             {running && !st.paused && <button className="btn" disabled={busy} onClick={() => act("pause", undefined, t("Pause : les parts en cours se terminent, aucune nouvelle ne démarre"))}>{t("Pause")}</button>}
             {running && st.paused && <button className="btn primary" disabled={busy} onClick={() => act("resume", undefined, t("Reprise"))}>{t("Reprendre")}</button>}
             {running && <button className="btn danger" disabled={busy} onClick={() => window.confirm(t("Arrêter la tâche ? Elle reprendra là où elle s'est arrêtée au prochain lancement.")) && act("stop", undefined, t("Arrêt demandé : fin des parts en cours"))}>{t("Arrêter")}</button>}
@@ -64,8 +71,8 @@ export default function JobPage() {
             {!running && nFailed > 0 && <button className="btn" disabled={busy} onClick={() => act("start", { retry_failed: true }, t("Relance des fichiers en échec"))}>{t("Relancer les échecs ({n})", { n: int(nFailed) })}</button>}
             {!running && quick && <button className="btn" disabled={busy} title={t("Re-parcourir toute la source avant de reprendre (prend en compte les fichiers apparus depuis)")} onClick={() => act("start", { full_scan: true }, t("Lancement avec un scan complet"))}>{t("Reprendre avec un scan complet")}</button>}
             {!running && <button className="btn primary" disabled={busy} onClick={() => act("start", {}, quick ? t("Reprise rapide lancée") : t("Tâche lancée"))}>{quick ? t("Reprendre") : st.status === "never_run" ? t("Lancer") : t("Lancer / reprendre")}</button>}
-          </div>
-        )}
+          </>}
+        </div>
       </header>
 
       {running && st.outage && <OutageBanner o={st.outage} />}
@@ -90,7 +97,7 @@ export default function JobPage() {
       )}
 
       <Tabs<Tab> label={t("Vues de la tâche")} value={tab} onChange={setTab}
-        tabs={[["suivi", t("Suivi")], ["fichiers", t("Fichiers")], ["journal", t("Journal d'activité")], ["historique", t("Historique")]]} />
+        tabs={[["suivi", t("Suivi")], ["analyse", t("Analyse")], ["fichiers", t("Fichiers")], ["journal", t("Journal d'activité")], ["historique", t("Historique")]]} />
 
       {tab === "suivi" && (
         <>
@@ -138,9 +145,11 @@ export default function JobPage() {
           </div>
         </>
       )}
+      {tab === "analyse" && <InsightsTab name={name} running={running} bottleneck={running ? st.bottleneck : st.result?.bottleneck} openFile={setSheet} />}
+      {sheet !== null && <FileSheet name={name} id={sheet} op={op} running={running} onClose={() => setSheet(null)} onChanged={reloadFailed} />}
       {tab === "fichiers" && <FilesTab name={name} running={running} op={op} />}
       {tab === "journal" && <LogTab name={name} running={running} level={st.log_level || profile?.logs?.level || "normal"} run={logRun} setRun={setLogRun} />}
-      {tab === "historique" && <RunsTab name={name} running={running} openLog={(r) => { setLogRun(r); setTab("journal"); }} />}
+      {tab === "historique" && <RunsTab name={name} running={running} initial={params.get("lancement")} openLog={(r) => { setLogRun(r); setTab("journal"); }} />}
 
       {target && (
         <TargetDialog info={target.info} busy={busy} onClose={() => setTarget(null)}
@@ -297,9 +306,10 @@ function LiveView({ st, s3src = false }: { st: JobState; s3src?: boolean }) {
               <h2 id="h-debit">{t("Débit en direct")}</h2>
               <div className="legend"><span><i style={{ background: "#9EC5EE", borderColor: "#0B5CAD" }} />{t("libre")}</span><span><i style={{ background: "#F5C26B", borderColor: "#C77700" }} />{t("bridé")}</span><span><i style={{ borderStyle: "dashed", borderColor: "#C77700" }} />{t("plafond")}</span></div>
             </div>
-            <ThroughputChart points={st.history || []} phases={st.phases} outages={liveOutages(st)} empty={st.phase === "scan" ? t("Le scan de la source est en cours : la courbe démarre avec la copie.") : undefined} />
+            <ThroughputChart name={`${st.name}-${st.run_id}`} points={st.history || []} phases={st.phases} outages={liveOutages(st)} empty={st.phase === "scan" ? t("Le scan de la source est en cours : la courbe démarre avec la copie.") : undefined} />
             <OutageList outages={liveOutages(st)} />
           </section>
+          {copying && <BottleneckCard b={st.bottleneck} />}
         </div>
         <div className="col-1">
           <section className="card" aria-labelledby="h-cours">
@@ -369,7 +379,7 @@ function LastRun({ st }: { st: JobState }) {
         </div>
       </section>
       <RunSummaryCard r={r} title={t("Dernier lancement")}>
-        <ThroughputChart points={r.history || []} phases={r.phases} outages={r.outages} empty={r.copy_seconds ? t("Lancement trop court pour une courbe : voir les moyennes ci-dessus.") : t("Aucune copie pendant ce lancement (simulation, ou rien à copier).")} />
+        <ThroughputChart name={`${st.name}-${r.run_id}`} points={r.history || []} phases={r.phases} outages={r.outages} empty={r.copy_seconds ? t("Lancement trop court pour une courbe : voir les moyennes ci-dessus.") : t("Aucune copie pendant ce lancement (simulation, ou rien à copier).")} />
       </RunSummaryCard>
     </>
   );
@@ -702,12 +712,20 @@ function LogTab({ name, running, level, run, setRun }: { name: string; running: 
 }
 
 // ---------------------------------------------------------------- historique des lancements
-function RunsTab({ name, running, openLog }: { name: string; running: boolean; openLog: (run: string) => void }) {
+function RunsTab({ name, running, initial, openLog }: { name: string; running: boolean; initial: string | null; openLog: (run: string) => void }) {
   const { data } = usePoll<RunSummary[]>(`/api/jobs/${enc(name)}/runs`, running ? 10000 : 0);
-  const [sel, setSel] = useState<string | null>(null);
+  const [sel, setSel] = useState<string | null>(initial);
   const { data: detail } = usePoll<RunSummary>(sel ? `/api/jobs/${enc(name)}/runs/${sel}` : null, 0);
+  const box = useRef<HTMLDivElement>(null);
+  useEffect(() => { if (detail) box.current?.scrollIntoView({ block: "nearest", behavior: "smooth" }); }, [detail]);
   return (
     <>
+      {(data?.length || 0) > 1 && (
+        <section className="card" aria-labelledby="h-compare">
+          <div className="card-head"><h2 id="h-compare">{t("Comparaison des lancements")}</h2><span className="muted" style={{ fontSize: 13 }}>{t("du plus ancien au plus récent · cliquer sur une barre pour le détail")}</span></div>
+          <RunsCompare runs={data!} selected={sel} onSelect={setSel} />
+        </section>
+      )}
       <section className="card flush" aria-labelledby="h-runs">
         <div className="card-head"><h2 id="h-runs">{t("Lancements")}</h2><span className="muted" style={{ fontSize: 13 }}>{t("du plus récent au plus ancien")}</span></div>
         {!data?.length ? <div className="empty">{data ? t("Aucun lancement terminé pour l'instant.") : t("Chargement…")}</div> : (
@@ -739,11 +757,16 @@ function RunsTab({ name, running, openLog }: { name: string; running: boolean; o
           </div>
         )}
       </section>
-      {sel && detail && (
-        <RunSummaryCard r={detail} title={t("Lancement du {v}", { v: detail.started_at ? dateTime(Date.parse(detail.started_at) / 1000) : sel })}>
-          <ThroughputChart points={detail.history || []} phases={detail.phases} outages={detail.outages} empty={t("Pas de courbe pour ce lancement (simulation, ou rien à copier).")} />
-        </RunSummaryCard>
-      )}
+      <div ref={box} className="stack">
+        {sel && detail && (
+          <>
+            <RunSummaryCard r={detail} title={t("Lancement du {v}", { v: detail.started_at ? dateTime(Date.parse(detail.started_at) / 1000) : sel })}>
+              <ThroughputChart key={sel} name={`${name}-${sel}`} points={detail.history || []} phases={detail.phases} outages={detail.outages} empty={t("Pas de courbe pour ce lancement (simulation, ou rien à copier).")} />
+            </RunSummaryCard>
+            {detail.bottleneck && <BottleneckCard b={detail.bottleneck} />}
+          </>
+        )}
+      </div>
     </>
   );
 }

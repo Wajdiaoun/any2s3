@@ -1,8 +1,10 @@
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { ProfileSummary } from "../api";
 import { can, useMe } from "../App";
 import { JobState } from "../api";
-import { Bar, Icon, Sparkline, Status, usePoll } from "../components/ui";
+import { Sparkline } from "../components/charts";
+import { ActivityPanel, ServerPanel } from "../components/overview";
+import { Bar, Icon, Status, usePoll } from "../components/ui";
 import { ago, count, dur, files, int, limit, pct, perSec, size, sizeParts, speed, speedParts, when } from "../format";
 import { t } from "../i18n";
 
@@ -27,6 +29,7 @@ function nowLine(j: JobState): string {
 
 export default function Dashboard() {
   const me = useMe();
+  const nav = useNavigate();
   const { data, error } = usePoll<ProfileSummary[]>("/api/profiles", 2500);
   const list = (data || []).filter((p) => !p.invalid);
   const running = list.filter((p) => p.job?.running);
@@ -107,10 +110,10 @@ export default function Dashboard() {
                   const copying = j?.running && (j.phase === "copy" || j.phase === "finishing");
                   const p100 = copying ? pct(j?.progress_bytes, j?.total_bytes) : null;
                   return (
-                    <tr key={p.name}>
+                    <tr key={p.name} className="click" onClick={(e) => !(e.target as HTMLElement).closest("a") && !window.getSelection()?.toString() && nav(`/jobs/${p.name}`)}>
                       <th scope="row">
                         <div style={{ fontWeight: 600 }}><Link to={`/jobs/${p.name}`} style={{ color: "var(--ink)", textDecoration: "none" }}>{p.name}</Link></div>
-                        <div className="mono muted" style={{ marginTop: 3 }}>{p.source} → {p.bucket}/{p.prefix}</div>
+                        <div className="mono muted path" title={`${p.source} → ${p.bucket}/${p.prefix}`}><span>{p.source}</span><span>→ {p.bucket}/{p.prefix}</span></div>
                       </th>
                       <td>
                         {j?.running ? (
@@ -151,6 +154,9 @@ export default function Dashboard() {
           </div>
         )}
       </section>
+
+      <ActivityPanel names={list.map((p) => p.name).sort()} />
+      <ServerPanel />
     </>
   );
 }
