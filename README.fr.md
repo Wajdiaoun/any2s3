@@ -8,7 +8,7 @@
 
 Migre des données vers un stockage S3 (Scality RING / ARTESCA, MinIO, Ceph, AWS…), depuis des fichiers (NFS, SMB monté, disque local) ou **depuis un autre S3** (d'un bucket ou d'un fournisseur à un autre), **sans perte et sans limite de taille de fichier côté outil** : reprise après plantage à la part près, vérification d'intégrité de bout en bout, planification horaire du débit, proxy, profils exportables.
 
-> Version 0.10 : interface, messages et journaux **en anglais** au choix ([Langues](#langues)), unités cohérentes, affichage sur téléphone, formulaire du profil simplifié. Version 0.9 : fiche de chaque fichier (historique des incidents, explication, test de lecture), journaux compressés et recherche dans tous les lancements. Version 0.8 : source S3 (bucket vers bucket). Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
+> Version 0.11 : tableaux de bord d'activité, analyse d'une tâche, ce qui limite la copie, comparaison des lancements, rapport PDF ([Supervision](#supervision)). Version 0.10 : interface, messages et journaux **en anglais** au choix ([Langues](#langues)), unités cohérentes, affichage sur téléphone, formulaire du profil simplifié. Version 0.9 : fiche de chaque fichier (historique des incidents, explication, test de lecture), journaux compressés et recherche dans tous les lancements. Version 0.8 : source S3 (bucket vers bucket). Version 0.7 : le moteur, la commande `any2s3`, l'**interface web** avec suivi détaillé, le paquet RPM, l'ISO et l'OVA. Les fonctions avancées à venir sont décrites dans le [document de conception](docs/CONCEPTION.md).
 
 ## Garanties
 
@@ -66,7 +66,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf any2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./any2s3-0.10.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./any2s3-0.11.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo any2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now any2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -80,7 +80,7 @@ Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun
 Sur un serveur où nfs2s3 (0.6 ou avant, RPM, ISO ou OVA) est installé, il suffit d'installer le RPM any2s3 :
 
 ```bash
-sudo dnf install ./any2s3-0.10.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
+sudo dnf install ./any2s3-0.11.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
 ```
 
 Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :
@@ -239,6 +239,16 @@ sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
 ```
 
 L'API est documentée sur `/api/docs`.
+
+
+## Supervision
+
+- **Activité** (tableau de bord) : volume et fichiers par tâche sur 6 h à 90 jours, comparés à la période précédente. L'historique est gardé 400 jours dans `activity.db`, indépendamment des journaux et du suivi.
+- **Serveur** : processeur, mémoire, réseau et disque sur 2 heures, pour voir si la machine elle-même freine la copie.
+- **Analyse** (onglet d'une tâche) : causes d'échec regroupées, avancement par répertoire, répartition par taille, type et année, copies les plus longues. Le calcul tourne à basse priorité ; sur des millions de fichiers, il est refait moins souvent (heure affichée).
+- **Ce qui limite la copie** : part du temps des fils passée à lire la source, envoyer, contrôler, attendre la limite de débit ou la mémoire. L'attente d'un partage NFS lent compte dans « Lecture de la source ».
+- **Rapport** : bouton « Rapport » d'une tâche, puis « Imprimer ou enregistrer en PDF ».
+- Chaque graphique s'exporte en CSV et en PNG. Par API : `GET /api/overview?period=24h`, `/api/system`, `/api/jobs/<tâche>/insights`.
 
 ## Démarrage rapide (ligne de commande)
 

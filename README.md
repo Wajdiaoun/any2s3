@@ -8,7 +8,7 @@ Migrates data to S3 storage (Scality RING / ARTESCA, MinIO, Ceph, AWS…), from 
 
 > **any2s3 was called nfs2s3** up to 0.6. Installing the any2s3 RPM on an nfs2s3 server replaces it and takes over its user (same UID/GID and groups), settings, accounts, encrypted secrets, copy journals and running jobs; the `nfs2s3` command, the `nfs2s3` service name, `NFS2S3_*` variables and old paths keep working (see [Upgrading from nfs2s3](#upgrading-from-nfs2s3)).
 
-> Version 0.10: English interface, messages and logs ([Languages](#languages)), consistent units, phone layout, simpler profile form. 0.9: per-file sheet with incident history, explanation and read test; compressed logs searchable across runs. 0.8: S3 source. Upcoming features are described in the [design document](docs/CONCEPTION.md) (in French).
+> Version 0.11: activity dashboards, task analysis, what limits the copy, run comparison, PDF report ([Monitoring](#monitoring)). 0.10: English interface, messages and logs ([Languages](#languages)), consistent units, phone layout, simpler profile form. 0.9: per-file sheet with incident history, explanation and read test; compressed logs searchable across runs. 0.8: S3 source. Upcoming features are described in the [design document](docs/CONCEPTION.md) (in French).
 
 ## Guarantees
 
@@ -27,7 +27,7 @@ File size: the part size grows automatically to stay under 10,000 parts (about 5
 One self-contained RPM: all Python dependencies are bundled, no internet access is needed.
 
 ```bash
-sudo dnf install ./any2s3-0.10.0-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
+sudo dnf install ./any2s3-0.11.0-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
 sudo any2s3 user add admin --role admin            # web interface account
 sudo systemctl enable --now any2s3                 # web interface on http://127.0.0.1:8080
 ```
@@ -154,6 +154,15 @@ sudo sed -i 's/^secure_cookies: false/secure_cookies: true/' /etc/any2s3/server.
 sudo setsebool -P httpd_can_network_connect 1 && sudo systemctl reload nginx
 sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
 ```
+
+## Monitoring
+
+- **Activity** (dashboard): volume and files per task over 6 h to 90 days, compared with the previous period. History is kept for 400 days in `activity.db`, independently of logs and tracking.
+- **Server**: processor, memory, network and disk over 2 hours, to see whether the machine itself slows the copy.
+- **Analysis** (task tab): grouped failure causes, progress by directory, distribution by size, type and year, longest copies. It runs at low priority; with millions of files it is refreshed less often (time shown).
+- **What limits the copy**: share of thread time spent reading the source, sending, checking, waiting for the rate limit or for memory. Waiting for a slow NFS share counts as "Reading the source".
+- **Report**: the "Report" button of a task, then "Print or save as PDF".
+- Every chart exports to CSV and PNG. API: `GET /api/overview?period=24h`, `/api/system`, `/api/jobs/<task>/insights`.
 
 ## Quick start (command line)
 

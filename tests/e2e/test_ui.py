@@ -179,7 +179,7 @@ def test_full_journey(live_server, s3):
 
         # tableau de bord
         page.get_by_role("link", name="Tableau de bord").first.click()
-        pw.expect(page.get_by_role("row", name="projets")).to_contain_text("Terminée")
+        pw.expect(page.locator("tr.click", has_text="projets")).to_contain_text("Terminée")
         shot(page, "04-tableau-de-bord")
 
         # planning : une plage dessinée à la souris, puis enregistrée
