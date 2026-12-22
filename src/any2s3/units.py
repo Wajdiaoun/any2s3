@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from any2s3.i18n import current as current_lang
 from any2s3.i18n import tr
 
 import re
@@ -62,13 +63,30 @@ def parse_duration(value: int | float | str) -> float:
     return sum(float(n) * _DURATION_UNITS[u.lower()] for n, u in parts)
 
 
+_UNITS = {"fr": ("o", "Kio", "Mio", "Gio", "Tio", "Pio"), "en": ("B", "KiB", "MiB", "GiB", "TiB", "PiB")}
+
+
+def human_number(x: float, decimals: int) -> str:
+    """Nombre avec le séparateur décimal de la langue (virgule en français)."""
+    text = f"{x:.{decimals}f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text.replace(".", ",") if current_lang() == "fr" else text
+
+
 def human_size(n: float) -> str:
+    """Taille lisible, même règle que l'interface : on passe à l'unité suivante dès 1000 (0,98 Mio plutôt
+    que 1000,0 Kio), et trois chiffres significatifs (2,93 Kio · 29,3 Kio · 293 Kio)."""
+    units = _UNITS.get(current_lang(), _UNITS["fr"])
     n = float(n)
-    for unit in ("o", "Kio", "Mio", "Gio", "Tio", "Pio"):
-        if abs(n) < 1024 or unit == "Pio":
-            return f"{n:.0f} {unit}" if unit == "o" else f"{n:.1f} {unit}"
+    i = 0
+    while abs(n) >= 1000 and i < len(units) - 1:
         n /= 1024
-    return f"{n:.1f} Pio"
+        i += 1
+    if i == 0:
+        return f"{n:.0f} {units[0]}"
+    a = abs(n)
+    return f"{human_number(n, 2 if a < 10 else 1 if a < 100 else 0)} {units[i]}"
 
 
 def human_rate(bps: float | None) -> str:
@@ -90,7 +108,7 @@ def human_duration(seconds: float) -> str:
     h, rem = divmod(rem, 3600)
     m, s = divmod(rem, 60)
     if d:
-        return f"{d}j {h:02d}h{m:02d}"
+        return tr('{d}j {h:02d}h{m:02d}', d=d, h=h, m=m)
     if h:
         return f"{h}h{m:02d}m{s:02d}s"
     return f"{m}m{s:02d}s"

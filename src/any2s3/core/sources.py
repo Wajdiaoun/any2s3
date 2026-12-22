@@ -414,7 +414,7 @@ class S3Source:
         token: str | None = None
         while True:
             if stop.is_set():
-                raise InterruptedError("scan interrompu")
+                raise InterruptedError(tr('scan interrompu'))
             if abort.is_set():
                 raise SourceUnavailable(tr('le S3 source ({self_where}) ne répond plus', self_where=self.where))
             page = self._list_page(token, stop)

@@ -20,6 +20,17 @@ import logging
 logging.getLogger("werkzeug").setLevel(logging.ERROR)
 os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
 os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
+# langue des messages : français pour les tests existants, quelle que soit la langue de la machine
+for _var in ("ANY2S3_LANG", "LC_ALL", "LC_MESSAGES", "LANG"):
+    os.environ.pop(_var, None)
+
+
+@pytest.fixture(autouse=True)
+def _langue_par_defaut():
+    """Chaque test repart en français : la commande en ligne règle la langue pour tout le processus."""
+    from any2s3 import i18n
+    yield
+    i18n.set_default(None)
 
 
 def free_port() -> int:

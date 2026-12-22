@@ -162,7 +162,7 @@ class Network(_Strict):
     @classmethod
     def _check_creds(cls, v):
         if v is not None and not v.startswith("ref:"):
-            raise ValueError("proxy_credentials doit valoir 'ref:<nom>'")
+            raise ValueError(tr("proxy_credentials doit valoir 'ref:<nom>'"))
         return v
 
 
@@ -199,7 +199,7 @@ class Copy(_Strict):
     def _coherence(self):
         five_mib = 5 * 1024 * 1024
         if parse_size(self.part_size) < five_mib:
-            raise ValueError("part_size doit faire au moins 5MiB (minimum S3)")
+            raise ValueError(tr('part_size doit faire au moins 5MiB (minimum S3)'))
         if parse_size(self.max_part_size) < parse_size(self.part_size):
             raise ValueError(tr('max_part_size doit être >= part_size'))
         if parse_size(self.memory_budget) < parse_size(self.part_size):
@@ -268,12 +268,15 @@ class Logs(_Strict):
     max_size: str = "50MiB"
     max_files: int = Field(10, ge=1, le=1000)
     compress: bool = True
+    # langue des journaux et des messages de la tâche : fr ou en ; vide = français pour le service,
+    # langue de la session pour la commande en ligne
+    lang: Optional[Literal["fr", "en"]] = None
 
     @field_validator("max_size")
     @classmethod
     def _check_size(cls, v):
         if parse_size(v) < 64 * 1024:
-            raise ValueError("max_size : au moins 64KiB")
+            raise ValueError(tr('max_size : au moins 64KiB'))
         return v
 
 
@@ -307,7 +310,7 @@ class Resilience(_Strict):
     @classmethod
     def _check_interval(cls, v):
         if not 1 <= parse_duration(v) <= 3600:
-            raise ValueError("entre 1s et 1h")
+            raise ValueError(tr('entre 1s et 1h'))
         return v
 
     @property

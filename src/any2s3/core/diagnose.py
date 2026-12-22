@@ -58,6 +58,21 @@ def mode_text(mode: int | None) -> str:
     return st.filemode(mode) + f" ({oct(mode & 0o7777)[2:]})" if mode is not None else "?"
 
 
+# mots qui reconnaissent un cas dans le texte d'un message, dans chaque langue des journaux
+_WORDS = {
+    "introuvable": ("introuvable", "not found", "no such file"),
+    "modifie": ("modifié", "modified"),
+    "remplace": ("remplacé", "replaced"),
+    "archive": ("archivé", "archived"),
+    "reseau": ("réseau", "network"),
+    "utf8": ("non utf-8", "not utf-8"),
+    "lien": ("lien symbolique", "symbolic link", "symlink"),
+    "special": ("fichier spécial", "special file"),
+    "min_age": ("min_age",),
+    "recent": ("récemment", "recently"),
+}
+
+
 # ====================================================================== explications
 def explain(code: str | None, message: str = "", *, source_kind: str = "files", path: str = "",
             uid: int | None = None, gid: int | None = None, mode: int | None = None) -> dict | None:
@@ -66,6 +81,10 @@ def explain(code: str | None, message: str = "", *, source_kind: str = "files", 
     me = service_identity()
     q = shlex.quote(path) if path else "<chemin>"
     text = (message or "").lower()
+
+    def says(key: str) -> bool:
+        # le message a pu être enregistré en français ou en anglais (langue des journaux du profil)
+        return any(w in text for w in _WORDS[key])
     if source_kind == "files" and code in ("EACCES", "EPERM"):
         return {"title": tr('Lecture refusée au compte du service'),
                 "advice": (tr("Le service lit la source sous le compte « {v} » (uid {v2}, groupes : {join}). Le fichier appartient à {user}, groupe {group}, droits {mode_text}. Pour l'autoriser sans changer le propriétaire : setfacl -m u:{v}:r {q} — et le droit de traverser chaque répertoire parent (setfacl -m u:{v}:x <répertoire>), ou ajouter {v} au groupe du fichier si ce groupe a la lecture. Sur un partage NFS, ces droits se règlent sur le serveur (export, root_squash, ACL NFSv4). « Tester la lecture » indique le répertoire qui bloque.", v=me['user'], v2=me['uid'], join=', '.join(me['groups']), user=_user(uid), group=_group(gid), mode_text=mode_text(mode), q=q))}
@@ -75,13 +94,13 @@ def explain(code: str | None, message: str = "", *, source_kind: str = "files", 
     if code == "ESTALE":
         return {"title": tr('Référence NFS périmée (stale file handle)'),
                 "advice": (tr("Le fichier a été remplacé ou le partage remonté pendant la copie. Le relancer suffit en général ; si cela se répète, remonter le partage (umount/mount) et vérifier l'export."))}
-    if code == "ENOENT" or "introuvable" in text:
+    if code == "ENOENT" or says("introuvable"):
         return {"title": tr('Fichier disparu depuis le scan'),
                 "advice": (tr('Il a été supprimé, déplacé ou renommé après le parcours de la source. Un lancement avec un scan complet met la liste à jour (bouton « Reprendre avec un scan complet »).'))}
     if code in ("ETIMEDOUT", "EHOSTDOWN", "EHOSTUNREACH", "ENETUNREACH", "ENOTCONN", "ECONNRESET"):
         return {"title": tr('Le serveur de la source ne répondait pas'),
                 "advice": (tr('Coupure réseau ou serveur NFS indisponible au moment de la lecture. Si cela touche beaucoup de fichiers, régler « Si la source ne répond plus » sur « Attendre son retour » ; sinon relancer ce fichier.'))}
-    if code == "MODIFIE" or "modifié" in text or "remplacé" in text:
+    if code == "MODIFIE" or says("modifie") or says("remplace"):
         return {"title": tr('Fichier modifié pendant sa copie'),
                 "advice": (tr("Sa taille ou sa date a changé pendant l'envoi : il n'est jamais validé à moitié, il sera recopié au prochain passage. Un fichier modifié en permanence (journal, base de données ouverte) doit être exclu, ou copié à l'arrêt de l'application ; « Ignorer les fichiers modifiés depuis moins de » (min_age) évite les fichiers en cours d'écriture."))}
     if code == "TROP_GROS":
@@ -91,22 +110,22 @@ def explain(code: str | None, message: str = "", *, source_kind: str = "files", 
         where = tr('le bucket source') if source_kind == "s3" and "source" in text else tr('le stockage S3')
         return {"title": tr('Accès refusé par {where}', where=where),
                 "advice": (tr("Les clés sont reconnues mais n'ont pas ce droit (politique du bucket ou du compte). Destination : s3:PutObject, s3:GetObject, multipart ; source S3 : s3:ListBucket et s3:GetObject. Le bouton « Tester » du profil vérifie chaque droit."))}
-    if code == "InvalidObjectState" or "archivé" in text:
+    if code == "InvalidObjectState" or says("archive"):
         return {"title": tr('Objet archivé (GLACIER / DEEP_ARCHIVE)'),
                 "advice": tr('Le restaurer sur le stockage source (RestoreObject) avant de le copier.')}
-    if code in ("SlowDown", "ServiceUnavailable", "InternalError", "RequestTimeout") or "réseau" in text:
+    if code in ("SlowDown", "ServiceUnavailable", "InternalError", "RequestTimeout") or says("reseau"):
         return {"title": tr("Le stockage S3 a refusé ou n'a pas répondu à temps"),
                 "advice": (tr('Erreur passagère du service : le fichier est retenté en fin de copie. Si elle se répète, réduire « Fichiers en parallèle » ou fixer une limite de débit.'))}
-    if "non utf-8" in text:
+    if says("utf8"):
         return {"title": tr("Nom de fichier qui n'est pas en UTF-8"),
                 "advice": (tr("S3 n'accepte que des noms UTF-8. Renommer le fichier, ou convertir l'arborescence : convmv -f latin1 -t utf8 -r --notest {q}", q=q))}
-    if "lien symbolique" in text:
+    if says("lien"):
         return {"title": tr('Lien symbolique ignoré'),
                 "advice": tr('Les liens ne sont pas suivis par défaut ; régler « Liens symboliques » sur « Suivre ».')}
-    if "fichier spécial" in text:
+    if says("special"):
         return {"title": tr('Fichier spécial (socket, FIFO, périphérique)'),
                 "advice": tr("Ces fichiers n'ont pas de contenu à copier : ils sont ignorés et signalés.")}
-    if "min_age" in text or "récemment" in text:
+    if says("min_age") or says("recent"):
         return {"title": tr('Fichier trop récent'),
                 "advice": tr('Il est copié au prochain lancement, une fois plus ancien que le délai min_age du profil.')}
     return None
@@ -156,9 +175,9 @@ def check_file(root: bytes, relpath: bytes, *, size: int | None = None, mtime_ns
         fd = os.open(path, os.O_RDONLY)
     except OSError as exc:
         code = E.errorcode.get(exc.errno, str(exc.errno))
-        _step(steps, "Ouverture en lecture", False, exc.strerror or str(exc), code)
+        _step(steps, tr('Ouverture en lecture'), False, exc.strerror or str(exc), code)
         return {"ok": False, "path": shown, "steps": steps, "code": code, **meta}
-    _step(steps, "Ouverture en lecture", True)
+    _step(steps, tr('Ouverture en lecture'), True)
     try:
         n = len(os.pread(fd, READ_PROBE, 0))
         if s.st_size > READ_PROBE:

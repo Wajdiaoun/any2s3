@@ -119,6 +119,9 @@ class ServerDB:
         self._db.execute("PRAGMA journal_mode=WAL")
         self._db.execute("PRAGMA foreign_keys=ON")
         self._db.executescript(_SCHEMA)
+        cols = {r[1] for r in self._db.execute("PRAGMA table_info(users)")}
+        if "lang" not in cols:   # 0.10 : langue choisie par l'utilisateur (vide = celle du navigateur)
+            self._db.execute("ALTER TABLE users ADD COLUMN lang TEXT")
         try:
             os.chmod(path, 0o600)
         except OSError:
@@ -138,7 +141,7 @@ class ServerDB:
             raise ValueError(tr('mot de passe trop court (10 caractères minimum)'))
         with self._lock:
             try:
-                self._db.execute("INSERT INTO users VALUES(?,?,?,?)", (username, hash_password(password), role, time.time()))
+                self._db.execute("INSERT INTO users(username, password, role, created) VALUES(?,?,?,?)", (username, hash_password(password), role, time.time()))
             except sqlite3.IntegrityError as exc:
                 raise ValueError(tr("l'utilisateur {username} existe déjà", username=username)) from exc
 
@@ -206,6 +209,24 @@ class ServerDB:
                 "SELECT u.username, u.role FROM sessions s JOIN users u ON u.username=s.username "
                 "WHERE s.token_hash=? AND s.expires>?", (h, time.time())).fetchone()
         return User(*row) if row else None
+
+    def session_lang(self, token: str) -> str | None:
+        """Langue enregistrée de l'utilisateur de cette session (None : pas choisie ou pas connecté)."""
+        h = hashlib.sha256(token.encode()).hexdigest()
+        with self._lock:
+            row = self._db.execute(
+                "SELECT u.lang FROM sessions s JOIN users u ON u.username=s.username "
+                "WHERE s.token_hash=? AND s.expires>?", (h, time.time())).fetchone()
+        return row[0] if row else None
+
+    def user_lang(self, username: str) -> str | None:
+        with self._lock:
+            row = self._db.execute("SELECT lang FROM users WHERE username=?", (username,)).fetchone()
+        return row[0] if row else None
+
+    def set_user_lang(self, username: str, lang: str | None) -> None:
+        with self._lock:
+            self._db.execute("UPDATE users SET lang=? WHERE username=?", (lang, username))
 
     def delete_session(self, token: str) -> None:
         with self._lock:

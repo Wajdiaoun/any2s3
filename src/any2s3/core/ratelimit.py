@@ -187,7 +187,7 @@ class ThrottledReader(io.RawIOBase):
         elif self._reader is not None:
             chunk = self._reader.pread(size, self._offset + self._pos)
             if len(chunk) != size:
-                raise IOError("source raccourcie pendant l'envoi")
+                raise IOError(tr("source raccourcie pendant l'envoi"))
         else:
             chunk = os.pread(self._fd, size, self._offset + self._pos)
             if len(chunk) != size:

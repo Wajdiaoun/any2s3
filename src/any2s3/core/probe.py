@@ -8,7 +8,7 @@ accompagné d'un conseil concret.
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3.i18n import N_, carry, tr
 
 import base64
 import hashlib
@@ -34,20 +34,20 @@ HTTP_TIMEOUT = 8.0    # première réponse HTTP du service
 SOURCE_TIMEOUT = 5.0  # lecture du répertoire source (montage NFS bloqué)
 
 STEPS = [
-    ("source", "Source : répertoire lisible"),
-    ("endpoint", "Adresse du S3"),
-    ("proxy", "Proxy"),
-    ("dns", "Résolution DNS"),
-    ("tcp", "Port TCP joignable"),
-    ("tls", "Chiffrement TLS et certificat"),
-    ("http", "Réponse du service S3"),
-    ("credentials", "Identifiants S3"),
-    ("bucket", "Accès au bucket (lecture)"),
-    ("write", "Écriture, intégrité et métadonnées"),
-    ("multipart", "Envoi en plusieurs parties (gros fichiers)"),
+    ("source", N_("Source : répertoire lisible")),
+    ("endpoint", N_("Adresse du S3")),
+    ("proxy", N_("Proxy")),
+    ("dns", N_("Résolution DNS")),
+    ("tcp", N_("Port TCP joignable")),
+    ("tls", N_("Chiffrement TLS et certificat")),
+    ("http", N_("Réponse du service S3")),
+    ("credentials", N_("Identifiants S3")),
+    ("bucket", N_("Accès au bucket (lecture)")),
+    ("write", N_("Écriture, intégrité et métadonnées")),
+    ("multipart", N_("Envoi en plusieurs parties (gros fichiers)")),
 ]
 
-LOOPBACK_HINT = ("127.0.0.1 et localhost désignent ce serveur any2s3 lui-même, pas votre poste ni le stockage : "
+LOOPBACK_HINT = N_("127.0.0.1 et localhost désignent ce serveur any2s3 lui-même, pas votre poste ni le stockage : "
                  "indiquez l'adresse du S3 telle qu'on la joint depuis ce serveur.")
 
 
@@ -77,7 +77,7 @@ def _with_timeout(fn: Callable, timeout: float):
         except BaseException as exc:  # noqa: BLE001
             box["error"] = exc
 
-    t = threading.Thread(target=target, daemon=True, name="probe-call")
+    t = threading.Thread(target=carry(target), daemon=True, name="probe-call")
     t.start()
     t.join(timeout)
     if t.is_alive():
@@ -125,7 +125,7 @@ class Probe:
         self.store = store
         self.client_factory = client_factory
         self.on_change = on_change
-        self.steps = [Step(i, label) for i, label in STEPS]
+        self.steps = [Step(i, tr(label)) for i, label in STEPS]
         self._by_id = {s.id: s for s in self.steps}
         if profile.source.type == "s3":
             self._by_id["source"].label = "Source : bucket S3 lisible"
@@ -251,9 +251,9 @@ class Probe:
         where = ""
         if mount:
             mnt, fstype, src = mount
-            where = tr('{fstype} monté depuis {src}', fstype=fstype, src=src) if fstype.startswith("nfs") or ":" in src else f"disque local ({fstype})"
+            where = tr('{fstype} monté depuis {src}', fstype=fstype, src=src) if fstype.startswith("nfs") or ":" in src else tr('disque local ({fstype})', fstype=fstype)
         count = tr('plus de 10 000 éléments') if n >= 10000 else tr('{n} élément(s)', n=n)
-        detail = f"{count} au premier niveau" + (f" · {where}" if where else "")
+        detail = tr('{count} au premier niveau', count=count) + (f" · {where}" if where else "")
         if n == 0:
             return "warn", detail, tr("Répertoire vide : il n'y a rien à copier (mauvais chemin, ou partage non monté ?).")
         return "ok", detail
@@ -268,7 +268,7 @@ class Probe:
             host = urlsplit(loc.endpoint).hostname or ""
             if urlsplit(loc.endpoint).scheme not in ("http", "https") or not host:
                 raise StepFailed(tr('adresse du S3 source invalide : {loc_endpoint}', loc_endpoint=loc.endpoint),
-                                 "Forme attendue : https://s3.exemple.local ou http://10.0.0.5:9000")
+                                 tr('Forme attendue : https://s3.exemple.local ou http://10.0.0.5:9000'))
         try:
             client = make_client(self.profile, self.store, location=loc, max_connections=2,
                                  connect_timeout=NET_TIMEOUT, read_timeout=15, max_attempts=1)
@@ -297,11 +297,11 @@ class Probe:
         except Exception as exc:  # noqa: BLE001
             code = _error_code(exc)
             if not code:
-                raise StepFailed(f"S3 source injoignable ({where}) : {describe(exc)}",
+                raise StepFailed(tr('S3 source injoignable ({where}) : {err}', where=where, err=describe(exc)),
                                  tr("Vérifier l'adresse, le port et le pare-feu depuis ce serveur (curl -v <adresse>), et le proxy si le S3 source est derrière un proxy."))
             failed = self._s3_error(exc, tr('lire le bucket source'), bucket=loc.bucket)
-            raise StepFailed(f"source : {failed.detail}", failed.hint)
-        what = f"sous « {loc.prefix} »" if loc.prefix else tr('dans le bucket')
+            raise StepFailed(tr('source : {detail}', detail=failed.detail), failed.hint)
+        what = tr('sous « {prefix} »', prefix=loc.prefix) if loc.prefix else tr('dans le bucket')
         if n == 0:
             return "warn", tr('« {loc_bucket} » ({where}) accessible, mais aucun objet {what}', loc_bucket=loc.bucket, where=where, what=what), \
                 tr('Rien à copier : vérifier le bucket et le préfixe de la source.')
@@ -315,8 +315,8 @@ class Probe:
         url = dest.endpoint or f"https://s3.{dest.region}.amazonaws.com"
         u = urlsplit(url.strip())
         if u.scheme not in ("http", "https"):
-            raise StepFailed(f"« {url} » : l'adresse doit commencer par http:// ou https://",
-                             "Exemples : https://s3.mondomaine.fr ou http://10.0.0.5:8000")
+            raise StepFailed(tr("« {url} » : l'adresse doit commencer par http:// ou https://", url=url),
+                             tr('Exemples : https://s3.mondomaine.fr ou http://10.0.0.5:8000'))
         if not u.hostname:
             raise StepFailed(tr('« {url} » : nom de machine absent', url=url))
         try:
@@ -352,7 +352,7 @@ class Probe:
         try:
             self._proxy = proxy_for(self.profile, self.store)
         except Exception as exc:  # noqa: BLE001
-            raise StepFailed(f"identifiant proxy : {exc}", tr('Vérifier le secret choisi dans « Identifiant proxy ».'))
+            raise StepFailed(tr('identifiant proxy : {exc}', exc=exc), tr('Vérifier le secret choisi dans « Identifiant proxy ».'))
         u = urlsplit(self._proxy)
         if not u.hostname:
             raise StepFailed(tr('adresse de proxy invalide : {net_proxy}', net_proxy=net.proxy), "Exemple : http://proxy.mondomaine.fr:8080")
@@ -452,7 +452,7 @@ class Probe:
             except OSError as exc:
                 errors.append((exc.strerror or str(exc), ip))
         kind, ip = errors[0]
-        extra = (" " + LOOPBACK_HINT) if self._loopback else ""
+        extra = (" " + tr(LOOPBACK_HINT)) if self._loopback else ""
         if kind == "refused":
             raise StepFailed(tr('port {self__port} fermé sur {ip} : connexion refusée', self__port=self._port, ip=ip),
                              tr("La machine répond mais aucun service n'écoute sur le port {self__port}. Vérifier le port de l'endpoint (souvent 443, 80, 8000 ou 9000) et que le service S3 est démarré.", self__port=self._port) + extra)
@@ -479,7 +479,7 @@ class Probe:
                                   tr("Utiliser dans l'endpoint le nom présent dans le certificat (pas l'adresse IP), ou faire réémettre le certificat avec ce nom."))
             if "expired" in msg.lower():
                 return StepFailed(tr('certificat expiré ({msg})', msg=msg), tr('Le certificat du S3 doit être renouvelé.'))
-            return StepFailed(f"certificat non reconnu ({msg})",
+            return StepFailed(tr('certificat non reconnu ({msg})', msg=msg),
                               tr('Certificat émis par une autorité interne : indiquer son fichier dans « Certificat de CA interne » (ex. /etc/pki/tls/certs/ca-interne.pem). En test seulement : désactiver la vérification TLS (verify_tls: false).'))
         low = msg.lower()
         if "wrong version" in low or "unknown protocol" in low or "record layer" in low or "packet length" in low:
@@ -502,7 +502,7 @@ class Probe:
                 if k == "commonName":
                     cn = v
         not_after = cert.get("notAfter")
-        detail = f"{version} · certificat valide" + (tr(' pour {cn}', cn=cn) if cn else "")
+        detail = tr('{version} · certificat valide', version=version) + (tr(' pour {cn}', cn=cn) if cn else "")
         if not_after:
             try:
                 exp = datetime.fromtimestamp(ssl.cert_time_to_seconds(not_after), tz=timezone.utc)
@@ -568,7 +568,7 @@ class Probe:
         code = ""
         if "<Code>" in text:
             code = text.split("<Code>", 1)[1].split("</Code>", 1)[0][:60]
-        detail = f"HTTP {resp.status}" + (f" {code}" if code else "") + (f" · serveur {server}" if server else "")
+        detail = f"HTTP {resp.status}" + (f" {code}" if code else "") + (tr(' · serveur {server}', server=server) if server else "")
         status, hint = "ok", ""
         if self._proxy and resp.status == 407:
             raise StepFailed(tr('le proxy demande une authentification (407)'),
@@ -576,7 +576,7 @@ class Probe:
         if not is_s3:
             ctype = resp.getheader("Content-Type") or "?"
             status = "warn"
-            detail = tr('HTTP {resp_status} ({ctype}) · ne ressemble pas à une API S3', resp_status=resp.status, ctype=ctype) + (f" · serveur {server}" if server else "")
+            detail = tr('HTTP {resp_status} ({ctype}) · ne ressemble pas à une API S3', resp_status=resp.status, ctype=ctype) + (tr(' · serveur {server}', server=server) if server else "")
             hint = (tr("Le port répond, mais pas comme un service S3 (page web ?). Vérifier le port : l'API S3 et la console d'administration sont souvent sur des ports différents (ex. MinIO : 9000 pour l'API, 9001 pour la console)."))
         date = resp.getheader("Date")
         if date:
@@ -604,7 +604,7 @@ class Probe:
             raise StepFailed(text.split(". ")[0], text.split(". ", 1)[1] if ". " in text else "")
         if creds is not None:
             src = tr("variables d'environnement du service") if ref == "env" else tr('coffre chiffré « {v} »', v=ref[4:])
-            return "ok", f"{src} · access key {_mask(creds.access_key)}"
+            return "ok", tr('{src} · access key {key}', src=src, key=_mask(creds.access_key))
         if self.client_factory:
             return "ok", tr('chaîne AWS par défaut')
         import boto3
@@ -664,9 +664,9 @@ class Probe:
             resp = self._s3().list_objects_v2(Bucket=p.bucket, MaxKeys=1, Prefix=p.prefix)
         except Exception as exc:  # noqa: BLE001
             raise self._s3_error(exc, tr('lister le bucket'))
-        where = f"sous « {p.prefix} »" if p.prefix else tr('dans le bucket')
+        where = tr('sous « {prefix} »', prefix=p.prefix) if p.prefix else tr('dans le bucket')
         content = tr('contient déjà des objets {where}', where=where) if resp.get("KeyCount") else tr("aucun objet {where} pour l'instant", where=where)
-        return "ok", f"« {p.bucket} » accessible · {content}"
+        return "ok", tr('« {bucket} » accessible · {content}', bucket=p.bucket, content=content)
 
     def _check_write(self):
         dest = self.profile.destination
@@ -719,13 +719,13 @@ class Probe:
             up = self._s3().create_multipart_upload(Bucket=dest.bucket, Key=key)
             self._s3().abort_multipart_upload(Bucket=dest.bucket, Key=key, UploadId=up["UploadId"])
         except Exception as exc:  # noqa: BLE001
-            err = self._s3_error(exc, "envoi multipart")
+            err = self._s3_error(exc, tr('envoi multipart'))
             err.hint = (err.hint + " " if err.hint else "") + (
                 tr('Les fichiers de plus de {self_profile_copy__multipart_threshold} seront refusés.', self_profile_copy__multipart_threshold=self.profile.copy_.multipart_threshold))
             raise err
         from ..units import parse_size
 
-        seuil = human_size(parse_size(self.profile.copy_.multipart_threshold)).replace(".0 ", " ").replace(".", ",")
+        seuil = human_size(parse_size(self.profile.copy_.multipart_threshold))
         return "ok", tr('autorisé (utilisé pour les fichiers de plus de {seuil})', seuil=seuil)
 
 

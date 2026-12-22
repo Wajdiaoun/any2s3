@@ -14,7 +14,7 @@ Garanties :
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3.i18n import N_, tr
 
 import base64
 import errno as _errno
@@ -89,14 +89,14 @@ class TransferConfig:
 
 
 STEP_LABELS = {
-    "start": "préparation",
-    "wait": "en attente (pause, planning ou mémoire)",
-    "compare": "comparaison avec l'objet S3",
-    "hash": "calcul de l'empreinte SHA-256",
-    "read": "lecture",
-    "send": "envoi",
-    "assemble": "assemblage des parts",
-    "verify": "vérification sur S3",
+    "start": N_("préparation"),
+    "wait": N_("en attente (pause, planning ou mémoire)"),
+    "compare": N_("comparaison avec l'objet S3"),
+    "hash": N_("calcul de l'empreinte SHA-256"),
+    "read": N_("lecture"),
+    "send": N_("envoi"),
+    "assemble": N_("assemblage des parts"),
+    "verify": N_("vérification sur S3"),
 }
 
 
@@ -114,7 +114,7 @@ class FileActivity:
 
     def as_dict(self) -> dict:
         now = time.time()
-        return {"path": self.path, "size": self.size, "step": self.step, "step_label": STEP_LABELS.get(self.step, self.step),
+        return {"path": self.path, "size": self.size, "step": self.step, "step_label": tr(STEP_LABELS.get(self.step, self.step)),
                 "done": self.done, "total": self.total, "parts_total": self.parts_total, "parts_done": self.parts_done,
                 "seconds": round(now - self.started, 1), "step_seconds": round(now - self.step_started, 1)}
 
@@ -353,7 +353,7 @@ class Uploader:
                             self.cfg.retries, delay)
                 fid = getattr(self._tl, "fid", None)
                 if fid is not None:
-                    self.j.add_event(fid, "retry", f"{what} : {describe(exc)} — nouvel essai {attempt}/{self.cfg.retries}",
+                    self.j.add_event(fid, "retry", tr('{what} : {err} — nouvel essai {attempt}/{retries}', what=what, err=describe(exc), attempt=attempt, retries=self.cfg.retries),
                                      code=error_code(exc), step=self._step_of(fid))
                 if self.stop.wait(delay):
                     raise Interrupted() from exc
@@ -383,7 +383,7 @@ class Uploader:
                              + (f" ({describe(cause)})" if cause is not None and not isinstance(cause, Requeued) else ""),
                              code=error_code(cause) if cause is not None and not isinstance(cause, Requeued) else None,
                              step=self._step_of(row.id))
-            log.debug("%s : remis en file (coupure)", name)
+            log.debug(tr('%s : remis en file (coupure)'), name)
             raise Requeued()
 
         try:
@@ -415,7 +415,7 @@ class Uploader:
                 return failed(tr('réseau : {describe}', describe=describe(exc)), exc)
             if self.outage_check("source", exc):
                 return requeue(exc)
-            return failed(f"lecture source : {exc.strerror or exc}", exc)
+            return failed(tr('lecture source : {err}', err=exc.strerror or exc), exc)
         except Exception as exc:  # noqa: BLE001
             if is_retriable(exc):
                 if self.outage_check("s3", exc):
@@ -727,7 +727,7 @@ class Uploader:
         self.stats.step(row.id, "assemble", parts_total=n_parts, parts_done=n_parts)
         parts = self.j.done_parts(row.id)
         if sorted(parts) != list(range(1, n_parts + 1)):
-            raise TransferError(f"parts manquantes avant assemblage : {n_parts - len(parts)}")
+            raise TransferError(tr('parts manquantes avant assemblage : {n}', n=n_parts - len(parts)))
         md5_concat = b"".join(bytes.fromhex(parts[n][1]) for n in range(1, n_parts + 1))
         expected = f"{hashlib.md5(md5_concat).hexdigest()}-{n_parts}"
         try:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3.i18n import N_, tr
 
 import csv
 import io
@@ -64,8 +64,13 @@ class NoFileEvents(logging.Filter):
 _reverse_lines = reverse_lines   # ancien nom
 
 
-STATUS_FR = {J.DONE: "copié", J.SKIPPED: "identique", J.FAILED: "échec", J.PENDING: "à copier",
-             J.IN_PROGRESS: "en cours", J.EXCLUDED: "exclu", J.DEFERRED: "reporté", J.VANISHED: "disparu"}
+STATUS_FR = {J.DONE: N_("copié"), J.SKIPPED: N_("identique"), J.FAILED: N_("échec"), J.PENDING: N_("à copier"),
+             J.IN_PROGRESS: N_("en cours"), J.EXCLUDED: N_("exclu"), J.DEFERRED: N_("reporté"), J.VANISHED: N_("disparu")}
+
+
+def _csv_header() -> list[str]:
+    return [tr('statut'), tr('chemin'), tr('clé S3'), tr('taille'), tr('date de modification (source)'), tr('début de copie'),
+            tr('fin de copie'), tr('durée (s)'), tr('débit (o/s)'), "sha256", tr('essais'), tr('erreur')]
 
 
 class JobManager:
@@ -289,7 +294,7 @@ class JobManager:
             st.update({
                 "run_id": job.run_id,
                 "phase": job.phase,
-                "phase_label": PHASE_LABELS.get(job.phase, job.phase),
+                "phase_label": tr(PHASE_LABELS.get(job.phase, job.phase)),
                 "phase_since": job.phases[-1][0],
                 "paused": job.user_paused,
                 "total_bytes": job.total_bytes,
@@ -543,14 +548,13 @@ class JobManager:
         """Export complet (générateur de lignes CSV), par lots : mémoire constante."""
         jp = self.journal_path(name)
         if not jp.exists():
-            yield tr('statut;chemin;clé S3;taille;date de modification (source);début de copie;fin de copie;durée (s);débit (o/s);sha256;essais;erreur\r\n')
+            yield ";".join(_csv_header()) + "\r\n"
             return
         j = J.Journal(jp, readonly=True)
         try:
             buf = io.StringIO()
             w = csv.writer(buf, delimiter=";")
-            w.writerow(["statut", "chemin", tr('clé S3'), "taille", tr('date de modification (source)'), tr('début de copie'),
-                        tr('fin de copie'), tr('durée (s)'), tr('débit (o/s)'), "sha256", "essais", tr('erreur')])
+            w.writerow(_csv_header())
             fmt = lambda t: datetime.fromtimestamp(t).isoformat(sep=" ", timespec="seconds") if t else ""  # noqa: E731
             offset = 0
             while True:
@@ -559,7 +563,7 @@ class JobManager:
                     break
                 for r in rows:
                     v = self._file_view(r)
-                    w.writerow([STATUS_FR.get(v["status"], v["status"]), v["path"], v["key"] or "", v["size"],
+                    w.writerow([tr(STATUS_FR.get(v["status"], v["status"])), v["path"], v["key"] or "", v["size"],
                                 fmt(v["mtime"]), fmt(v["started"]), fmt(v["finished"]),
                                 f"{v['duration']:.2f}" if v["duration"] is not None else "",
                                 int(v["rate"]) if v["rate"] else "", v["sha256"] or "", v["attempts"], v["error"] or ""])
@@ -629,7 +633,7 @@ class JobManager:
         view = self._file_view({**d, "relpath": d["relpath"]})
         view.update({"source_path": path, "etag": d["etag"], "uid": d["uid"], "gid": d["gid"],
                      "mode": mode_text(d["mode"]) if d["mode"] is not None else None, "updated": d["updated"],
-                     "status_label": STATUS_FR.get(d["status"], d["status"]), "source_type": profile.source.type})
+                     "status_label": tr(STATUS_FR.get(d["status"], d["status"])), "source_type": profile.source.type})
         return {"file": view, "events": events, "diagnosis": diagnosis}
 
     def check_file(self, profile: Profile, file_id: int) -> dict:

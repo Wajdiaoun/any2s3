@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from any2s3.i18n import tr
+from any2s3 import i18n
+from any2s3.i18n import carry, tr
 
 import logging
 import os
@@ -43,6 +44,10 @@ STATIC_DIR = Path(__file__).parent / "static"
 class LoginIn(BaseModel):
     username: str
     password: str
+
+
+class MeIn(BaseModel):
+    lang: Optional[str] = None
 
 
 class SecretIn(BaseModel):
@@ -107,6 +112,30 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
                   redoc_url=None, lifespan=lifespan)
     app.state.db, app.state.jobs, app.state.profiles, app.state.cfg = db, jobs, profiles, cfg
 
+    # ------------------------------------------------------------ langue des réponses
+    # celle choisie par l'utilisateur connecté, sinon celle que demande le navigateur (Accept-Language)
+    class LangMiddleware:
+        def __init__(self, inner):
+            self.inner = inner
+
+        async def __call__(self, scope, receive, send):
+            if scope["type"] != "http":
+                return await self.inner(scope, receive, send)
+            req = Request(scope)
+            lang = None
+            token = req.cookies.get(COOKIE)
+            if token:
+                try:
+                    lang = i18n.normalize(db.session_lang(token))
+                except Exception:  # noqa: BLE001
+                    lang = None
+            lang = lang or i18n.normalize(req.headers.get("accept-language")) or i18n.default_lang()
+            ctx = i18n.set_request_lang(lang)
+            try:
+                await self.inner(scope, receive, send)
+            finally:
+                i18n.reset_request_lang(ctx)
+
     # ------------------------------------------------------------ sécurité
     @app.middleware("http")
     async def csrf_and_headers(request: Request, call_next):
@@ -163,7 +192,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=cfg.secure_cookies,
                             max_age=int(cfg.session_hours * 3600), path="/")
         db.audit(user.username, "login")
-        return {"username": user.username, "role": user.role}
+        return {"username": user.username, "role": user.role, "lang": db.user_lang(user.username)}
 
     @app.post("/api/auth/logout")
     def logout(request: Request, response: Response):
@@ -175,7 +204,17 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
 
     @app.get("/api/auth/me")
     def me(user: User = Depends(current_user)):
-        return {"username": user.username, "role": user.role, "version": __version__}
+        return {"username": user.username, "role": user.role, "version": __version__,
+                "lang": db.user_lang(user.username)}
+
+    @app.put("/api/auth/me")
+    def update_me(body: MeIn, user: User = Depends(current_user)):
+        """Préférences de l'utilisateur connecté : langue de l'interface et des messages (fr, en ; vide = navigateur)."""
+        lang = i18n.normalize(body.lang) if body.lang else None
+        if body.lang and not lang:
+            raise HTTPException(422, tr('langue inconnue : {lang} (fr ou en)', lang=body.lang))
+        db.set_user_lang(user.username, lang)
+        return {"username": user.username, "role": user.role, "version": __version__, "lang": lang}
 
     @app.get("/api/health")
     def health():
@@ -313,7 +352,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         if wait:
             probe.run()
         else:
-            threading.Thread(target=probe.run, name=f"{name}:test", daemon=True).start()
+            threading.Thread(target=carry(probe.run), name=f"{name}:test", daemon=True).start()
         return {"id": tid, "profile": name, **probe.snapshot()}
 
     @app.get("/api/tests/{tid}")
@@ -494,11 +533,11 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             raise HTTPException(422, tr('nom de secret invalide'))
         if body.kind == "s3":
             if not body.access_key or not body.secret_key:
-                raise HTTPException(422, "access_key et secret_key requis")
+                raise HTTPException(422, tr('access_key et secret_key requis'))
             value = {"access_key": body.access_key, "secret_key": body.secret_key}
         else:
             if not body.username or not body.password:
-                raise HTTPException(422, "username et password requis")
+                raise HTTPException(422, tr('username et password requis'))
             value = {"username": body.username, "password": body.password}
         secrets_store.set(name, value)
         db.audit(user.username, "secret_set", name, {"kind": body.kind})
@@ -589,4 +628,5 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         def no_ui():
             return PlainTextResponse(tr('Interface non construite : lancer « npm run build » dans web/. API : /api/docs'))
 
+    app.add_middleware(LangMiddleware)   # ajouté en dernier : enveloppe tout le reste
     return app
