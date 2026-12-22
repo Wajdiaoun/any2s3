@@ -6,6 +6,7 @@ Demande Playwright et Chrome/Chromium ; ignoré sinon. ANY2S3_UI_SHOTS=<dossier>
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import socket
 import threading
@@ -288,7 +289,11 @@ def test_pause_resume_stop_from_ui(live_server):
         page.get_by_role("button", name="Arrêter").click()
         pw.expect(page.locator(".status").first).to_have_text("Interrompue", timeout=30000)
         # le fichier interrompu en plein envoi fait partie de ce qui reste
-        pw.expect(page.get_by_label("Cumul")).to_contain_text("32 (49,1 Mio)")
+        # (les 30 petits fichiers sont copiés avant ou non, selon l'ordre du système de fichiers)
+        total = page.get_by_label("Cumul")
+        pw.expect(total).to_contain_text(re.compile(r"Restants\s*\d+ \(49(,1)? Mio\)"))
+        copied, left = (int(re.search(rf"{k}\s*(\d+)", total.inner_text()).group(1)) for k in (r"\(tous lancements\)", "Restants"))
+        assert copied + left == 32, total.inner_text()
         shot(page, "08c-arret-reprenable")
         browser.close()
 
