@@ -24,6 +24,7 @@ DOCS = ROOT / "docs"
 IMG = DOCS / "images" / "tests"
 REPO = "https://github.com/Wajdiaoun/any2s3"
 SITE = "https://wajdiaoun.github.io/any2s3/"
+GOOGLE = "a0djEuIIWuj_zZMW31E00WY62E8RuHqifqbpiFYOrpE"   # Google Search Console : à garder, sinon le site n'est plus validé
 esc = html.escape
 
 # page -> (chemin anglais, chemin français)
@@ -331,6 +332,7 @@ def page(key: str, lang: str, body: str) -> str:
     else:
         data |= {"@type": "TechArticle", "headline": title, "image": SITE + "images/social.png",
                  "author": {"@type": "Person", "name": "Wajdiaoun", "url": "https://github.com/Wajdiaoun"}}
+    verify = f'<meta name="google-site-verification" content="{GOOGLE}">\n' if key == "home" else ""
     return f"""<!doctype html>
 <html lang="{lang}">
 <head>
@@ -339,7 +341,7 @@ def page(key: str, lang: str, body: str) -> str:
 <title>{esc(title)}</title>
 <meta name="description" content="{esc(desc)}">
 <link rel="canonical" href="{url[lang]}">
-<link rel="alternate" hreflang="en" href="{url['en']}">
+{verify}<link rel="alternate" hreflang="en" href="{url['en']}">
 <link rel="alternate" hreflang="fr" href="{url['fr']}">
 <link rel="alternate" hreflang="x-default" href="{url['en']}">
 <meta property="og:type" content="{'website' if key == 'home' else 'article'}">
