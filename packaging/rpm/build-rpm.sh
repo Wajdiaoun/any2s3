@@ -54,7 +54,8 @@ EOF
 python3 - "$ROOT/src/any2s3/cli.py" > "$STAGE/profil-exemple.yaml" <<'PY'
 import ast, sys
 tree = ast.parse(open(sys.argv[1], encoding="utf-8").read())
-tpl = next(n.value.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "TEMPLATE")
+val = next(n.value for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "TEMPLATE")
+tpl = (val.args[0] if isinstance(val, ast.Call) else val).value   # TEMPLATE = N_("""…""") depuis la 0.10
 print(tpl.format(name="exemple"), end="")
 PY
 
