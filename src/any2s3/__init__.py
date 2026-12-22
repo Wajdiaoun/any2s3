@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-__version__ = "0.10.0"
+__version__ = "0.11.0"
 
 #: ancien nom, encore accepté pour les variables d'environnement et les chemins
 LEGACY_NAME = "nfs2s3"
