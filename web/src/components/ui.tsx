@@ -1,6 +1,7 @@
 import React, { createContext, ReactNode, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { api, HistoryPoint, Outage, PhaseSpan } from "../api";
-import { STATUS, clock, dur, perSec, size, speed } from "../format";
+import { STATUS, clock, dur, niceMax, perSec, size, speed } from "../format";
+import { LOCALE, t } from "../i18n";
 
 // ---------------------------------------------------------------- icônes (traits)
 const paths: Record<string, ReactNode> = {
@@ -106,23 +107,35 @@ export function usePoll<T>(path: string | null, intervalMs = 2000): { data: T | 
 }
 
 // ---------------------------------------------------------------- graphique du débit
-function niceMax(v: number): number {
-  if (v <= 0) return 1024;
-  const p = Math.pow(10, Math.floor(Math.log10(v)));
-  for (const m of [1, 1.5, 2, 2.5, 3, 4, 5, 6, 8, 10]) if (m * p >= v) return m * p;
-  return 10 * p;
-}
+const PHASE_SHORT: Record<string, string> = { connect: t("connexion"), scan: t("scan"), prepare: t("préparation"), copy: t("copie"), finishing: t("fin") };
 
-const PHASE_SHORT: Record<string, string> = { connect: "connexion", scan: "scan", prepare: "préparation", copy: "copie", finishing: "fin" };
+/** Largeur réelle d'un élément (le graphique se dessine à la taille affichée : texte lisible sur téléphone).
+ * Référence par fonction : l'élément peut n'apparaître qu'après coup (courbe vide au départ). */
+function useWidth<E extends HTMLElement>(fallback: number): [(el: E | null) => void, number] {
+  const [el, setEl] = useState<E | null>(null);
+  const [w, setW] = useState(fallback);
+  useEffect(() => {
+    if (!el) return;
+    setW(Math.round(el.getBoundingClientRect().width) || fallback);
+    if (typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(([e]) => setW(Math.round(e.contentRect.width) || fallback));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [el, fallback]);
+  return [setEl, w];
+}
 
 /** Débit dans le temps : aire (bleu = libre, orange = bridé), plafond en pointillés, étapes, survol. */
 export function ThroughputChart({ points, phases, outages, height = 190, empty }: {
   points: HistoryPoint[]; phases?: PhaseSpan[]; outages?: Outage[]; height?: number; empty?: string;
 }) {
   const [hover, setHover] = useState<number | null>(null);
-  const W = 760, H = height, L = 64, R = 10, T = 18, B = 24;
+  const [box, boxWidth] = useWidth<HTMLDivElement>(760);
+  // dessiné à la largeur affichée : 1 unité = 1 pixel, le texte garde 11 px même sur un téléphone
+  const W = Math.max(300, boxWidth), H = height, L = 68, R = 10, T = 18, B = 24;
+  const narrow = W < 520;
   if (!points.length) {
-    return <div className="empty">{empty || "Le graphique se remplit dès le début de la copie (un point par seconde)."}</div>;
+    return <div className="empty">{empty || t("Le graphique se remplit dès le début de la copie (un point par seconde).")}</div>;
   }
   const t0 = points[0].t;
   const last = points[points.length - 1];
@@ -163,14 +176,14 @@ export function ThroughputChart({ points, phases, outages, height = 190, empty }
     const cmd = prev && typeof prev.limit === "number" && prev.limit > 0 ? "L" : "M";
     limitPath += `${cmd}${x(p.t)},${y(p.limit)} L${x(p.t + (p.dt || 1))},${y(p.limit)} `;
   });
-  const ticks = (span < 8 ? [0, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => t0 + f * (t1 - t0));
+  const ticks = (span < 8 ? [0, 1] : narrow ? [0, 0.5, 1] : [0, 0.25, 0.5, 0.75, 1]).map((f) => t0 + f * (t1 - t0));
   // repères d'étapes : un trait par étape, une étiquette seulement s'il y a la place
   const markers: { x: number; label: string; show: boolean }[] = [];
   let lastLabel = -1e9;
   for (const ph of phases || []) {
     if (!PHASE_SHORT[ph.phase] || ph.start > t1 || (ph.end !== null && ph.end < t0)) continue;
     const mx = x(Math.max(ph.start, t0));
-    const show = mx - lastLabel > 70;
+    const show = mx - lastLabel > 80;
     if (show) lastLabel = mx;
     else if (markers.length && Math.abs(markers[markers.length - 1].x - mx) < 3) markers.pop();
     markers.push({ x: mx, label: PHASE_SHORT[ph.phase], show });
@@ -186,9 +199,9 @@ export function ThroughputChart({ points, phases, outages, height = 190, empty }
   };
 
   return (
-    <div className="chart">
-      <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img"
-        aria-label={`Débit de ${fmt(t0)} à ${fmt(t1)} : maximum ${speed(maxBps)}, ${points.length} mesures`}>
+    <div className="chart" ref={box}>
+      <svg viewBox={`0 0 ${W} ${H}`} width="100%" height={H} role="img"
+        aria-label={t("Débit de {fmt} à {fmt2} : maximum {speed}, {length} mesures", { fmt: fmt(t0), fmt2: fmt(t1), speed: speed(maxBps), length: points.length })}>
         {[0, 0.5, 1].map((f) => (
           <g key={f}>
             <line x1={L} x2={W - R} y1={y(yMax * f)} y2={y(yMax * f)} stroke={f ? "#E3E8EE" : "#9AA6B2"} />
@@ -198,7 +211,7 @@ export function ThroughputChart({ points, phases, outages, height = 190, empty }
         {markers.map((m) => (
           <g key={`${m.label}-${m.x}`}>
             <line x1={m.x} x2={m.x} y1={T - 6} y2={H - B} stroke="#9AA6B2" strokeDasharray="2 3" />
-            {m.show && <text x={m.x + 3} y={T - 7} fontSize="10" fill="#5B6774">{m.label}</text>}
+            {m.show && <text x={m.x + 3} y={T - 7} fontSize="11" fill="#5B6774">{m.label}</text>}
           </g>
         ))}
         <defs>
@@ -211,7 +224,7 @@ export function ThroughputChart({ points, phases, outages, height = 190, empty }
           return (
             <g key={o.since}>
               <rect x={a} y={T} width={Math.max(2, b - a)} height={H - T - B} fill="url(#hatch)" />
-              {b - a > 70 && <text x={a + 4} y={T + 13} fontSize="10" fill="#6B4300">coupure {o.kind === "s3" ? "S3" : "source"}</text>}
+              {b - a > 90 && <text x={a + 4} y={T + 13} fontSize="11" fill="#6B4300">{o.kind === "s3" ? t("coupure S3") : t("coupure source")}</text>}
             </g>
           );
         })}
@@ -225,9 +238,9 @@ export function ThroughputChart({ points, phases, outages, height = 190, empty }
       </svg>
       {hp && (
         <div className="chart-tip" style={{ left: `${Math.min(80, Math.max(8, ((x(hp.t) - 0) / W) * 100))}%` }}>
-          <strong>{clock(hp.t)}{(hp.dt || 1) > 1.5 ? ` (moyenne sur ${dur(hp.dt)})` : ""}</strong>
+          <strong>{clock(hp.t)}{(hp.dt || 1) > 1.5 ? t(" (moyenne sur {dur})", { dur: dur(hp.dt) }) : ""}</strong>
           <div>{speed(hp.bps)}{typeof hp.fps === "number" ? ` · ${perSec(hp.fps)}` : ""}</div>
-          <div className="muted">{hp.limit === 0 ? "pause (planning)" : typeof hp.limit === "number" ? `plafond ${speed(hp.limit)}` : "sans plafond"}</div>
+          <div className="muted">{hp.limit === 0 ? t("pause (planning)") : typeof hp.limit === "number" ? t("plafond {speed}", { speed: speed(hp.limit) }) : t("sans plafond")}</div>
         </div>
       )}
     </div>
@@ -271,7 +284,7 @@ export function Modal({ title, children, footer, onClose, wide }: { title: strin
       <div className={wide ? "modal wide" : "modal"} role="dialog" aria-modal="true" aria-labelledby="modal-title" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
           <h2 id="modal-title">{title}</h2>
-          <button className="btn small" onClick={onClose} aria-label="Fermer"><Icon name="x" /></button>
+          <button className="btn small" onClick={onClose} aria-label={t("Fermer")}><Icon name="x" /></button>
         </div>
         <div className="modal-body">{children}</div>
         <div className="modal-foot">{footer}</div>
@@ -281,15 +294,15 @@ export function Modal({ title, children, footer, onClose, wide }: { title: strin
 }
 
 const STEP_ICON: Record<string, { icon: string; color: string; label: string }> = {
-  ok: { icon: "check", color: "#1E7F4F", label: "réussi" },
-  warn: { icon: "warn", color: "#C77700", label: "à vérifier" },
-  fail: { icon: "x", color: "#B42318", label: "échec" },
-  skip: { icon: "minus", color: "#9AA6B2", label: "non testé" },
+  ok: { icon: "check", color: "#1E7F4F", label: t("réussi") },
+  warn: { icon: "warn", color: "#C77700", label: t("à vérifier") },
+  fail: { icon: "x", color: "#B42318", label: t("échec") },
+  skip: { icon: "minus", color: "#9AA6B2", label: t("non testé") },
 };
 
 export function StepIcon({ status }: { status: string }) {
-  if (status === "running") return <span className="spinner" role="img" aria-label="en cours" />;
-  if (status === "pending") return <span className="dot-pending" role="img" aria-label="en attente" />;
+  if (status === "running") return <span className="spinner" role="img" aria-label={t("en cours")} />;
+  if (status === "pending") return <span className="dot-pending" role="img" aria-label={t("en attente")} />;
   const s = STEP_ICON[status] || STEP_ICON.skip;
   return <Icon name={s.icon} color={s.color} label={s.label} />;
 }
@@ -315,25 +328,25 @@ export function PathPicker({ initial, onPick, onClose }: { initial: string; onPi
     <div className="modal-back" onClick={onClose}>
       <div className="modal" role="dialog" aria-modal="true" aria-labelledby="pp-title" onClick={(e) => e.stopPropagation()}>
         <div className="modal-head">
-          <h2 id="pp-title">Choisir le répertoire source</h2>
-          <button className="btn small" onClick={onClose} aria-label="Fermer"><Icon name="x" /></button>
+          <h2 id="pp-title">{t("Choisir le répertoire source")}</h2>
+          <button className="btn small" onClick={onClose} aria-label={t("Fermer")}><Icon name="x" /></button>
         </div>
         <div className="modal-body">
-          <div className="mono" style={{ marginBottom: 8 }}>{res?.path || "Racines autorisées"}</div>
+          <div className="mono" style={{ marginBottom: 8 }}>{res?.path || t("Racines autorisées")}</div>
           {err && <div className="error-text">{err}</div>}
           <ul className="dir-list">
             {res && res.parent !== null && (
-              <li><button onClick={() => setPath(res.parent || "")}><Icon name="up" />Dossier parent</button></li>
+              <li><button onClick={() => setPath(res.parent || "")}><Icon name="up" />{t("Dossier parent")}</button></li>
             )}
             {res?.dirs.map((d) => (
               <li key={d.path}><button onClick={() => setPath(d.path)}><Icon name="folder" color="#5B6774" />{d.name}</button></li>
             ))}
-            {res && !res.dirs.length && <li className="muted" style={{ padding: 8 }}>Aucun sous-répertoire</li>}
+            {res && !res.dirs.length && <li className="muted" style={{ padding: 8 }}>{t("Aucun sous-répertoire")}</li>}
           </ul>
         </div>
         <div className="modal-foot">
-          <button className="btn" onClick={onClose}>Annuler</button>
-          <button className="btn primary" disabled={!res?.path} onClick={() => { onPick(res!.path); onClose(); }}>Choisir ce répertoire</button>
+          <button className="btn" onClick={onClose}>{t("Annuler")}</button>
+          <button className="btn primary" disabled={!res?.path} onClick={() => { onPick(res!.path); onClose(); }}>{t("Choisir ce répertoire")}</button>
         </div>
       </div>
     </div>
@@ -345,5 +358,5 @@ export function ConfirmButton({ label, confirm, onConfirm, className = "btn dang
 }
 
 export function fmtCounts(c: { files: number; bytes: number } | undefined): string {
-  return c ? `${c.files.toLocaleString("fr-FR")} (${size(c.bytes)})` : "0";
+  return c ? `${c.files.toLocaleString(LOCALE)} (${size(c.bytes)})` : "0";
 }

@@ -2,6 +2,34 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.10.0] - 2026-12-22
+
+### Ajouté
+- **Anglais** dans l'interface, les messages du serveur, les journaux et la commande :
+  - l'interface est en français ou en anglais au choix de chaque utilisateur (sélecteur en bas du menu et sur la page de connexion), choix enregistré avec son compte ; sans choix, la langue du navigateur ;
+  - les messages du serveur (erreurs, test de connexion pas à pas, explication d'un fichier en échec, test de lecture) suivent la langue de l'utilisateur qui demande ;
+  - la langue du journal d'activité et de l'historique des fichiers se règle par profil (`logs.lang: en`, section 5 « Langue du journal ») ; **français par défaut**, comme avant ;
+  - la commande `any2s3` suit `ANY2S3_LANG`, sinon la langue de la session (`LANG`), sinon le français ; le modèle de profil (`any2s3 profile init`) est commenté dans cette langue ;
+  - les codes techniques (`EACCES`, `AccessDenied`, statuts, valeurs du YAML) restent identiques dans les deux langues ; l'explication d'une erreur reconnaît un historique écrit dans l'une ou l'autre langue.
+- README anglais complet (installation, mise à jour depuis nfs2s3, langues, source S3, coupures, diagnostic d'un fichier, journaux, interface, commandes).
+
+### Changé
+- **Unités et nombres cohérents** partout (interface, journaux, commande) : une seule règle, passage à l'unité suivante dès 1000 (« 0,98 Mio » au lieu de « 1000 Kio »), trois chiffres significatifs au plus, zéros inutiles retirés ; `Kio/Mio` en français, `KiB/MiB` en anglais ; virgule décimale en français. Graduations rondes sur les graphiques du débit (0, 2, 4 Mio/s).
+- **Pluriels corrects** : « 1 fichier », « 31 fichiers », « 4 fichiers × 4 parts », « 1 problème à corriger »…
+- **Téléphone** : barre du haut compacte avec un bouton « Menu » (le menu se referme après un choix), onglets qui défilent sans déborder, texte des graphiques à 11 px réels (le graphique se dessine à la largeur de l'écran).
+- **Formulaire du profil** : Enregistrer et Tester dans une barre toujours visible en bas de l'écran, avec l'état (« Modifications non enregistrées ») ; pour un nouveau profil, les sections avancées (3. Réseau, 5. Journal, 6. Coupures) sont repliées avec un résumé de leurs réglages, et s'ouvrent seules si un champ y est en erreur.
+
+### À savoir
+- Sur un serveur dont la session est en anglais (`LANG=en_US.UTF-8`, fréquent sous RHEL), la commande `any2s3` répond désormais en anglais. Pour la garder en français : `export ANY2S3_LANG=fr` (par exemple dans `/etc/profile.d/`). Le service et les journaux des profils existants ne changent pas.
+
+### Tests
+- Catalogues complets : chaque texte du code (serveur et interface) a sa traduction anglaise avec les mêmes paramètres, aucune entrée inutile.
+- API en anglais (connexion refusée, profil inconnu, validation, test de connexion lancé dans un autre fil), langue enregistrée par utilisateur, prioritaire sur le navigateur.
+- Copie réelle avec un profil en anglais (fichier illisible, lien ignoré) : journal et historique en anglais, explication dans la langue de l'utilisateur, export CSV avec en-têtes traduits ; même copie sans langue : tout en français comme avant.
+- Commande en anglais et en français selon `LANG` et `ANY2S3_LANG`.
+- Navigateur en anglais : aucune page ne garde de texte français (tableau de bord, profil, test, tâche, fichiers, fiche, journal, historique, planning, administration) ; retour au français depuis le menu, retrouvé depuis un autre navigateur.
+- Téléphone (390 px) : barre compacte, menu, onglets défilants, texte des graphiques lisible, aucun débordement horizontal.
+
 ## [0.9.0] - 2026-12-22
 
 ### Ajouté

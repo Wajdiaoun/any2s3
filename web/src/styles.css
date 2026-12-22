@@ -44,7 +44,13 @@ h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .side-foot strong { color: #e6ebf0; }
 .side-foot button { background: none; border: 0; color: #9ecbff; padding: 0; font: inherit; cursor: pointer; text-decoration: underline; }
 .main { flex: 999 1 560px; min-width: 0; padding: 28px 36px 40px; display: flex; flex-direction: column; gap: 20px; }
-@media (max-width: 860px) { .side { max-width: none; flex-direction: row; flex-wrap: wrap; } .side-foot { margin-top: 0; border: 0; } .main { padding: 20px 16px; } }
+.side-menu { display: flex; flex-direction: column; gap: 4px; flex: 1; }
+.menu-btn { display: none; }
+.lang-pick { display: inline-flex; align-items: center; gap: 6px; color: inherit; margin: 4px 0; }
+.lang-pick select { background: transparent; color: inherit; border: 1px solid currentColor; border-radius: 6px; padding: 2px 6px; font: inherit; min-height: 28px; }
+.side .lang-pick select option, .login .lang-pick select option { color: #1b2530; }
+.login .lang-pick { color: var(--muted); font-size: 13px; }
+
 .page-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; }
 .page-head p { margin: 4px 0 0; color: var(--muted); }
 .crumbs { font-size: 13px; color: var(--muted); }
@@ -253,3 +259,30 @@ pre.yaml { margin: 0; font-family: var(--mono); font-size: 12px; line-height: 1.
 .facts dt { color: var(--muted); }
 .facts dd { margin: 2px 0 0; font-weight: 600; }
 .inline-label { display: flex; align-items: center; gap: 6px; font-size: 13px; }
+
+/* formulaire du profil : sections avancées repliables, barre d'actions toujours visible */
+.fold-head { display: flex; align-items: baseline; gap: 10px; width: 100%; background: none; border: 0; padding: 0; text-align: left; cursor: pointer; font: inherit; color: inherit; flex-wrap: wrap; }
+.fold-head h2 { margin: 0; }
+.fold-arrow { display: inline-block; transition: transform .15s; font-size: 20px; line-height: 1; color: var(--muted); width: 12px; }
+.fold.open .fold-arrow { transform: rotate(90deg); }
+.fold-sum { color: var(--muted); font-size: 13px; flex: 1 1 200px; }
+.fold-body { display: flex; flex-direction: column; gap: 14px; margin-top: 14px; }
+.fold-body[hidden] { display: none; }
+.form-actions { position: sticky; bottom: 0; z-index: 10; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; background: rgba(255,255,255,.96); border: 1px solid var(--line); border-radius: 12px; padding: 10px 14px; box-shadow: 0 -4px 16px rgba(17,26,35,.08); margin-bottom: 16px; }
+.form-state { font-size: 13px; margin-left: auto; }
+@media (prefers-reduced-motion: reduce) { .fold-arrow { transition: none; } }
+
+/* téléphone et petite tablette : barre du haut compacte, menu derrière un bouton */
+@media (max-width: 860px) {
+  .shell { flex-direction: column; flex-wrap: nowrap; }
+  .side { flex: none; max-width: none; padding: 8px 12px; position: sticky; top: 0; z-index: 20; }
+  .side .brand { margin: 0; padding: 4px 2px; display: flex; align-items: center; gap: 10px; }
+  .menu-btn { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; background: transparent; color: #fff; border: 1px solid #3a4b5c; border-radius: 8px; padding: 6px 10px; min-height: 40px; font: inherit; font-size: 14px; cursor: pointer; }
+  .side-menu { display: none; padding: 6px 0 8px; }
+  .menu-open .side-menu { display: flex; }
+  .side-foot { margin-top: 6px; }
+  .main { padding: 16px 12px 28px; gap: 16px; }
+  .page-head h1 { font-size: 22px; }
+  .tabs { overflow-x: auto; flex-wrap: nowrap; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+  .tabs .tab { flex: none; white-space: nowrap; }
+}

@@ -288,6 +288,13 @@ echo "$DETAIL" | json 'd["events"][-1]["code"]' | grep -x EACCES >/dev/null || f
 echo "$DETAIL" | json 'd["diagnosis"]["title"]' | grep "Lecture refusée" >/dev/null || fail "explication attendue"
 echo "$DETAIL" | json 'd["diagnosis"]["advice"]' | grep "setfacl -m u:any2s3:r /srv/droits/secret.bin" >/dev/null \
     || fail "le conseil doit nommer le compte any2s3 et le fichier"
+# 0.10 : la même fiche en anglais pour un navigateur anglais ; codes identiques
+DETAIL_EN=$(curl -sf -b /tmp/cj -H 'Accept-Language: en-US,en;q=0.9' "$API/api/jobs/droits/files/$FID")
+echo "$DETAIL_EN" | json 'd["diagnosis"]["title"]' | grep -x "Read denied to the service account" >/dev/null \
+    || fail "explication en anglais attendue"
+echo "$DETAIL_EN" | json 'd["events"][-1]["code"]' | grep -x EACCES >/dev/null || fail "code EACCES (anglais)"
+ANY2S3_LANG=en any2s3 --help | grep "Robust migration of files to S3" >/dev/null || fail "commande en anglais"
+ANY2S3_LANG=fr any2s3 --help | grep "Migration robuste de fichiers vers S3" >/dev/null || fail "commande en français"
 CHECK=$(api POST "/api/jobs/droits/files/$FID/check" '{}')
 echo "$CHECK" | json '[(s["label"], s["ok"], s["code"]) for s in d["steps"]]'
 [ "$(echo "$CHECK" | json 'd["code"]')" = EACCES ] || fail "test de lecture : EACCES attendu"

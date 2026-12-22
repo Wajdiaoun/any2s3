@@ -67,7 +67,7 @@ def test_full_journey(live_server, s3):
     base, src, endpoint, bucket = live_server
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="fr-FR")
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
@@ -108,7 +108,12 @@ def test_full_journey(live_server, s3):
         page.get_by_role("button", name="Enregistrer").click()
         pw.expect(page.get_by_text("greater than or equal to 1")).to_be_visible()  # erreur sous le champ
         page.get_by_label("Fichiers en parallèle").fill("4")
+        # nouveau profil : réglages avancés repliés, avec leur résumé ; ils s'ouvrent d'un clic
+        pw.expect(page.get_by_label("Proxy HTTP(S)")).to_be_hidden()
+        pw.expect(page.get_by_text("connexion directe, sans proxy")).to_be_visible()
+        page.get_by_role("button", name="5. Dates, suivi et journal").click()
         page.get_by_label("Niveau du journal d'activité").select_option("files")
+        pw.expect(page.get_by_label("Langue du journal")).to_have_value("")
         # test de connexion : port fermé, réponse en quelques secondes avec un conseil
         t0 = time.time()
         page.get_by_role("button", name="Tester").click()
@@ -160,7 +165,7 @@ def test_full_journey(live_server, s3):
         page.reload()
         page.get_by_role("button", name="Lancer / reprendre").click()
         dlg = page.get_by_role("dialog")
-        pw.expect(dlg).to_contain_text("31 fichier(s)")
+        pw.expect(dlg).to_contain_text("31 fichiers (")
         pw.expect(dlg.locator("tr.changed")).to_contain_text("ui2/")
         assert dlg.get_by_role("button", name="Garder le suivi et lancer").count() == 0   # préfixe : pas proposé
         shot(page, "03e-destination-modifiee")
@@ -236,7 +241,7 @@ def test_pause_resume_stop_from_ui(live_server):
     base, src, endpoint, bucket = live_server
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="fr-FR")
         page.on("dialog", lambda d: d.accept())
         page.goto(base)
         page.get_by_label("Utilisateur").fill("alice")
@@ -276,7 +281,7 @@ def test_source_outage_from_ui(live_server):
     base, src, endpoint, bucket = live_server
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="fr-FR")
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.goto(base)
@@ -325,7 +330,7 @@ def test_s3_source_from_ui(live_server, s3):
                   ContentType="application/zip", Metadata={"mtime": "1600000000.000000000"})
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="fr-FR")
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
@@ -401,7 +406,7 @@ def test_failed_file_sheet_and_log_search(live_server, monkeypatch):
     monkeypatch.setattr(S.os, "open", fake_open)
     with pw.sync_playwright() as p:
         browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
-        page = browser.new_page(viewport={"width": 1440, "height": 900})
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="fr-FR")
         errors: list[str] = []
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("console", lambda m: m.type == "error" and "Failed to load resource" not in m.text and errors.append(m.text))
@@ -444,4 +449,146 @@ def test_failed_file_sheet_and_log_search(live_server, monkeypatch):
         assert export.count("Permission denied") == 2, export
         shot(page, "15-recherche-journaux")
         assert not errors, errors
+        browser.close()
+
+
+# mots qui trahissent un texte resté en français sur une page anglaise
+import re as _re
+_FRENCH = _re.compile(r"[àâçéèêëîïôùûœ«»]|\b(le|la|les|des|du|une|fichiers?|tâches?|copiés?|échecs?|lancements?|"
+                      r"journal|réglages|planning|aucun|aucune|enregistrer|modifier|supprimer|reprise|débit)\b", _re.I)
+
+
+def _no_french(page, where):
+    text = page.locator("body").inner_text().replace("Français", "")   # le choix de langue
+    found = sorted({m.group(0) for m in _FRENCH.finditer(text)})
+    assert not found, f"{where} : textes en français {found}\n{text[:1500]}"
+
+
+def test_english_interface_and_language_choice(live_server):
+    """Navigateur en anglais : toute l'interface en anglais, messages du serveur compris ; le choix de
+    langue est enregistré pour le compte et revient à la connexion suivante, quel que soit le navigateur."""
+    base, src, endpoint, bucket = live_server
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, locale="en-US")
+        errors: list[str] = []
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        page.on("dialog", lambda d: d.accept())
+        page.goto(base)
+        pw.expect(page.get_by_role("button", name="Sign in")).to_be_visible()
+        assert page.locator("html").get_attribute("lang") == "en"
+        page.get_by_label("User").fill("alice")
+        page.get_by_label("Password").fill("wrong-password")
+        page.get_by_role("button", name="Sign in").click()
+        pw.expect(page.get_by_role("alert")).to_have_text("wrong user name or password")
+        page.get_by_label("Password").fill(PWD)
+        page.get_by_role("button", name="Sign in").click()
+        pw.expect(page.get_by_role("heading", name="Dashboard")).to_be_visible()
+        _no_french(page, "dashboard")
+        me = page.request.get(f"{base}/api/auth/me").json()
+        assert me["lang"] == "en"          # la langue de la page est enregistrée pour le compte
+
+        # nouveau profil : formulaire, validation et test de connexion en anglais
+        page.get_by_role("link", name="New task").click()
+        pw.expect(page.get_by_role("heading", name="New profile")).to_be_visible()
+        _no_french(page, "new profile")
+        page.get_by_label("Profile name").fill("docs")
+        page.get_by_label("Source directory (on this server)").fill(str(src))
+        page.get_by_label("Skip files modified less than").fill("")
+        page.get_by_label("Endpoint").fill(endpoint)
+        page.get_by_label("Bucket").fill(bucket)
+        page.get_by_label("Prefix").fill("en/")
+        page.get_by_label("Credentials", exact=True).select_option("env")
+        page.get_by_label("Part size").fill("1MiB")
+        page.get_by_role("button", name="Save").click()
+        pw.expect(page.get_by_text("part_size must be at least 5MiB")).to_be_visible()
+        page.get_by_label("Part size").fill("5MiB")
+        page.get_by_role("button", name="3. Network").click()
+        pw.expect(page.get_by_label("HTTP(S) proxy")).to_be_visible()
+        page.get_by_role("button", name="5. Dates, tracking and log").click()
+        page.get_by_label("Log language").select_option("en")
+        page.get_by_role("button", name="Test").click()
+        pw.expect(page.get_by_text("All set", exact=False)).to_be_visible(timeout=20000)
+        pw.expect(page.locator("ul.probe")).to_contain_text("Bucket access (read)")
+        _no_french(page, "profile test")
+        assert page.request.get(f"{base}/api/profiles/docs").json()["logs"]["lang"] == "en"
+
+        # copie, suivi, fichiers, journal, historique
+        page.goto(f"{base}/jobs/docs")
+        page.get_by_role("button", name="Start").click()
+        pw.expect(page.locator(".status").first).to_have_text("Completed", timeout=60000)
+        pw.expect(page.get_by_text("Copied (all runs)")).to_be_visible()
+        assert _re.search(r"\d+(\.\d+)? (KiB|MiB)", page.locator("body").inner_text())   # unités anglaises
+        _no_french(page, "job summary")
+        page.get_by_role("tab", name="Files").click()
+        pw.expect(page.get_by_role("button", name="video.bin")).to_be_visible()
+        _no_french(page, "files tab")
+        page.get_by_role("button", name="video.bin").click()
+        pw.expect(page.get_by_role("dialog")).to_contain_text("File sheet")
+        _no_french(page, "file sheet")
+        page.get_by_role("dialog").get_by_role("button", name="Close").first.click()
+        page.get_by_role("tab", name="Activity log").click()
+        pw.expect(page.locator(".logview")).to_contain_text("end: finished", timeout=10000)
+        _no_french(page, "activity log")
+        page.get_by_role("tab", name="History").click()
+        pw.expect(page.get_by_role("heading", name="Runs")).to_be_visible()
+        _no_french(page, "history")
+        for path, title in (("/profiles/docs/planning", "Schedule of docs"), ("/planning", "Schedule"),
+                            ("/profiles", "Profiles and tasks"), ("/admin", "Administration")):
+            page.goto(base + path)
+            pw.expect(page.get_by_role("heading", name=title, exact=True)).to_be_visible()
+            _no_french(page, path)
+
+        # retour au français depuis le menu : enregistré pour le compte
+        page.get_by_label("Language").select_option("fr")
+        pw.expect(page.get_by_role("heading", name="Administration")).to_be_visible()
+        pw.expect(page.get_by_role("tab", name="Utilisateurs")).to_be_visible()
+        assert page.request.get(f"{base}/api/auth/me").json()["lang"] == "fr"
+        # un autre navigateur en anglais : la langue du compte l'emporte
+        other = browser.new_page(locale="en-US")
+        other.goto(base)
+        other.get_by_label("User").fill("alice")
+        other.get_by_label("Password").fill(PWD)
+        other.get_by_role("button", name="Sign in").click()
+        pw.expect(other.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+        assert not errors, errors
+        browser.close()
+
+
+def test_phone_layout(live_server):
+    """Téléphone : barre du haut compacte avec bouton de menu, onglets qui défilent, graphique lisible."""
+    base, src, endpoint, bucket = live_server
+    with pw.sync_playwright() as p:
+        browser = p.chromium.launch(executable_path=CHROME, args=["--no-sandbox"])
+        page = browser.new_page(viewport={"width": 390, "height": 844}, locale="fr-FR", is_mobile=True, has_touch=True)
+        page.goto(base)
+        page.get_by_label("Utilisateur").fill("alice")
+        page.get_by_label("Mot de passe").fill(PWD)
+        page.get_by_role("button", name="Se connecter").click()
+        pw.expect(page.get_by_role("heading", name="Tableau de bord")).to_be_visible()
+        bar = page.locator("nav.side").bounding_box()
+        assert bar["height"] < 80, bar                      # barre compacte, pas tout le menu
+        link = page.get_by_role("link", name="Profils et tâches")
+        pw.expect(link).to_be_hidden()
+        page.get_by_role("button", name="Menu").click()
+        pw.expect(link).to_be_visible()
+        link.click()
+        pw.expect(page.get_by_role("heading", name="Profils et tâches")).to_be_visible()
+        pw.expect(link).to_be_hidden()                      # le menu se referme après un choix
+
+        body = {"source": {"path": str(src)},
+                "destination": {"endpoint": endpoint, "bucket": bucket, "prefix": "tel/", "credentials": "env"},
+                "copy": {"workers": 1, "part_size": "5MiB", "multipart_threshold": "8MiB", "memory_budget": "64MiB",
+                         "rate": "2MiB/s"}}
+        assert page.request.put(f"{base}/api/profiles/tel", data=body, headers={"X-Requested-With": "any2s3"}).ok
+        page.goto(f"{base}/jobs/tel")
+        page.get_by_role("button", name="Lancer").click()
+        pw.expect(page.locator(".chart svg text").first).to_be_visible(timeout=20000)
+        time.sleep(3)
+        heights = [b["height"] for b in (t.bounding_box() for t in page.locator(".chart svg text").all()) if b]
+        assert heights and min(heights) >= 10, heights      # texte du graphique lisible (11 px)
+        tabs = page.locator(".tabs")
+        assert tabs.evaluate("e => getComputedStyle(e).overflowX") == "auto"
+        assert page.evaluate("document.documentElement.scrollWidth") <= 392   # rien ne déborde de l'écran
+        shot(page, "20-telephone-tache")
         browser.close()
