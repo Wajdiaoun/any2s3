@@ -2,6 +2,11 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.12.1] - 2026-12-22
+
+### Modifié
+- Exemples neutres (adresses `10.10.10.x`, noms de profil) dans la documentation, le formulaire et la description de l'OVA. Aucun changement de fonctionnement.
+
 ## [0.12.0] - 2026-12-22
 
 Recherche et suivi rapides avec des dizaines de millions de fichiers. Mesures sur 50 millions de fichiers dans le README.

@@ -95,7 +95,7 @@ Un profil décrit une copie de façon complète et portable ; il s’exporte en 
 
 ```yaml
 version: 1
-name: projets-marseille
+name: projets-2026
 source:
   path: /mnt/nfs/projets
   follow_symlinks: false
@@ -104,8 +104,8 @@ source:
 destination:
   endpoint: https://s3.exemple.local
   bucket: archive-projets
-  prefix: marseille/
-  credentials: ref:s3-marseille     # référence, pas la clé
+  prefix: projets/
+  credentials: ref:s3-projets       # référence, pas la clé
   storage_class: STANDARD
 network:
   proxy: http://proxy.exemple.local:8080

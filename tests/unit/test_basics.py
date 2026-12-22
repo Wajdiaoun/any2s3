@@ -239,7 +239,7 @@ def test_excluder():
 # ------------------------------------------------------------------ proxy
 def test_no_proxy_matching():
     np = ["10.0.0.0/8", "*.interne.fr", ".corp.local", "s3.exact.fr"]
-    assert host_bypasses_proxy("10.13.60.150", np)
+    assert host_bypasses_proxy("10.10.10.150", np)
     assert not host_bypasses_proxy("192.168.1.1", np)
     assert host_bypasses_proxy("s3.interne.fr", np)
     assert host_bypasses_proxy("a.corp.local", np) and host_bypasses_proxy("corp.local", np)

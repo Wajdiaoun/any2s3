@@ -228,7 +228,7 @@ export default function ProfileEdit() {
           )}
           {isNew && (
             <section className="card">
-              <div className="field"><label htmlFor="name">{t("Nom du profil")}</label><input id="name" value={p.name} onChange={set("name")} placeholder={t("projets-marseille")} /><div className="hint">{t("Lettres, chiffres, . _ - ; ce nom identifie aussi la tâche.")}</div>{err("name")}</div>
+              <div className="field"><label htmlFor="name">{t("Nom du profil")}</label><input id="name" value={p.name} onChange={set("name")} placeholder={t("projets-2026")} /><div className="hint">{t("Lettres, chiffres, . _ - ; ce nom identifie aussi la tâche.")}</div>{err("name")}</div>
             </section>
           )}
           <section className="card" aria-labelledby="h-src">

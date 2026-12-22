@@ -54,9 +54,9 @@ La release 0.4.0 fournit aussi une OVA (`nfs2s3-0.4.0-x86_64.ova`, sous l'ancien
 | Champ | Exemple | Vide |
 |---|---|---|
 | Nom de la machine | `any2s3-mrs` | `any2s3` |
-| Adresse IP / masque | `10.13.60.50/24` | DHCP |
-| Passerelle | `10.13.60.1` | |
-| Serveurs DNS | `10.13.1.10,10.13.1.11` | ceux du DHCP |
+| Adresse IP / masque | `10.10.10.50/24` | DHCP |
+| Passerelle | `10.10.10.1` | |
+| Serveurs DNS | `10.10.10.2,10.10.10.3` | ceux du DHCP |
 | Domaine DNS | `mondomaine.fr` | |
 | Serveurs NTP | `ntp1.mondomaine.fr` | serveurs publics Rocky |
 
@@ -71,7 +71,7 @@ Sous KVM / Proxmox, convertir le disque (`tar xf any2s3-*.ova && qemu-img conver
 Un seul paquet RPM, autonome : toutes les dépendances Python sont embarquées, aucun accès internet n'est nécessaire.
 
 ```bash
-sudo dnf install ./any2s3-0.12.0-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
+sudo dnf install ./any2s3-0.12.1-1.el9.x86_64.rpm      # tire seulement python3.11 depuis AppStream
 sudo any2s3 user add admin --role admin               # compte de l'interface web
 sudo systemctl enable --now any2s3                    # interface sur http://127.0.0.1:8080
 ```
@@ -85,7 +85,7 @@ Le RPM de chaque version est sur la page [Releases](https://github.com/Wajdiaoun
 Sur un serveur où nfs2s3 (0.6 ou avant, RPM, ISO ou OVA) est installé, il suffit d'installer le RPM any2s3 :
 
 ```bash
-sudo dnf install ./any2s3-0.12.0-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
+sudo dnf install ./any2s3-0.12.1-1.el9.x86_64.rpm      # remplace le paquet nfs2s3
 ```
 
 Le paquet any2s3 remplace nfs2s3 et reprend tout, sans action manuelle :

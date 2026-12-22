@@ -91,15 +91,15 @@
       </Property>
       <Property ovf:key="any2s3.ip" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
         <Label>Adresse IP / masque</Label>
-        <Description>Notation CIDR, par exemple 10.13.60.50/24. Vide : DHCP.</Description>
+        <Description>Notation CIDR, par exemple 10.10.10.50/24. Vide : DHCP.</Description>
       </Property>
       <Property ovf:key="any2s3.gateway" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
         <Label>Passerelle</Label>
-        <Description>Par exemple 10.13.60.1</Description>
+        <Description>Par exemple 10.10.10.1</Description>
       </Property>
       <Property ovf:key="any2s3.dns" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
         <Label>Serveurs DNS</Label>
-        <Description>Séparés par des virgules, par exemple 10.13.1.10,10.13.1.11</Description>
+        <Description>Séparés par des virgules, par exemple 10.10.10.2,10.10.10.3</Description>
       </Property>
       <Property ovf:key="any2s3.domain" ovf:type="string" ovf:userConfigurable="true" ovf:value="">
         <Label>Domaine DNS</Label>
