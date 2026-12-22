@@ -26,6 +26,7 @@ from ..units import parse_rate, parse_size
 from . import journal as J
 from .keys import display_path
 from .ratelimit import MemoryBudget, RateLimiter
+from .activity import Recorder
 from .health import is_network_fs, s3_check
 from .s3client import make_client
 from .scanner import ScanStats, SourceUnavailable
@@ -270,6 +271,8 @@ class RunResult:
     history: list = field(default_factory=list)
     outages: list = field(default_factory=list)
     quick_resume: bool = False
+    io: dict = field(default_factory=dict)      # secondes cumulées des fils de copie, par activité
+    workers: int = 0
 
 
 class Job:
@@ -302,6 +305,8 @@ class Job:
         self.user_paused = False
         self.started_at: float | None = None
         self.history = History()
+        self.recorder = Recorder(self.state_dir, profile.name)
+        self._sample_lock = threading.Lock()
         self.result: RunResult | None = None
         self.full_scan = False                    # forcer un scan complet (pas de reprise rapide)
         self.quick_resume = False
@@ -610,6 +615,7 @@ class Job:
             self._release_lock()
             if monitor.is_alive():
                 monitor.join(3)
+            self.recorder.close()
             unbind_thread_prefix(self.tag)
 
     def _run(self, jrnl: J.Journal, *, dry_run: bool, retry_failed: bool, retry_passes: int, on_scan,
@@ -802,17 +808,23 @@ class Job:
 
     def _sample(self) -> None:
         """Mesure du débit et point de courbe (appelé chaque seconde par le moniteur)."""
-        now = time.monotonic()
-        sent, files = self.stats.bytes_sent, self.stats.files_finished
-        throttled = self.limiter.rate is not None and self.phase == "copy"
-        self.throughput.sample(sent, throttled=throttled, files=files)
-        last = getattr(self, "_last_sample", None)
-        if last is not None:
-            dt = now - last[0]
-            if dt > 0:
-                self.history.add(time.time(), dt, sent - last[1], files - last[2], throttled,
-                                 self.limiter.rate if self.phase == "copy" else None)
-        self._last_sample = (now, sent, files)
+        with self._sample_lock:   # moniteur et fil principal : chaque octet compté une seule fois
+            now = time.monotonic()
+            sent, files = self.stats.bytes_sent, self.stats.files_finished
+            done, skipped = self.stats.files_done, self.stats.files_skipped
+            throttled = self.limiter.rate is not None and self.phase == "copy"
+            self.throughput.sample(sent, throttled=throttled, files=files)
+            last = getattr(self, "_last_sample", None)
+            if last is not None:
+                dt = now - last[0]
+                if dt > 0:
+                    # la passe des échecs remet leur compteur à zéro : jamais de nombre négatif dans la courbe
+                    self.history.add(time.time(), dt, sent - last[1], max(0, files - last[2]), throttled,
+                                     self.limiter.rate if self.phase == "copy" else None)
+                    self.recorder.sample(time.time(), dt, sent - last[1], done - last[3], skipped - last[4],
+                                         self.phase == "copy" and self.outage is None and self.limiter.rate != 0,
+                                         self.throughput.rate)
+            self._last_sample = (now, sent, files, done, skipped)
 
     def _monitor(self) -> None:
         last_sched = time.monotonic()
@@ -860,6 +872,8 @@ class Job:
         result.peak_bps = max(self.throughput.peak, result.avg_bps)
         result.phases = self.phase_timeline()
         result.history = self.history.snapshot()
+        result.io = self.stats.io_view()
+        result.workers = self.profile.copy_.workers
         with self._outage_lock:
             if self.outage is not None:
                 self.outages.append({**self.outage, "end": time.time(), "stopped": True})
@@ -883,6 +897,7 @@ class Job:
                  human_rate(result.avg_bps) if result.avg_bps else "—")
         if write:
             result.report = str(self.write_report(jrnl, result))
+        self.recorder.finish(asdict(result) if write else None)
         self.result = result
         return result
 

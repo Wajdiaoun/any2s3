@@ -66,23 +66,24 @@ class RateLimiter:
                 self._cond.wait(0.5)
             return not (self._stopped or (stop and stop.is_set()))
 
-    def consume(self, n: int) -> None:
-        """Attend d'avoir le droit d'envoyer n octets.
+    def consume(self, n: int) -> float:
+        """Attend d'avoir le droit d'envoyer n octets ; renvoie le temps attendu (secondes).
 
         Une pause survenue pendant l'envoi d'une part n'arrête pas cette part (cela
         provoquerait un timeout côté S3) : elle termine au dernier débit non nul.
         """
         if n <= 0:
-            return
+            return 0.0
+        waited = 0.0
         with self._cond:
             remaining = float(n)
             last_rate = self._rate
             while remaining > 0:
                 if self._stopped:
-                    return
+                    return waited
                 rate = self._rate if self._rate != 0 else last_rate
                 if not rate:  # illimité
-                    return
+                    return waited
                 last_rate = rate
                 self._refill(rate)
                 # attendre d'avoir de quoi envoyer tout le morceau : jamais de boucle sur des miettes de
@@ -94,7 +95,10 @@ class RateLimiter:
                     remaining -= need
                     continue
                 # en attente, le verrou est libéré : set_rate() peut changer le débit et réveiller
+                t0 = time.monotonic()
                 self._cond.wait(min(5.0, max(0.001, (need - self._tokens) / rate)))
+                waited += time.monotonic() - t0
+        return waited
 
 
 class MemoryBudget:
@@ -147,6 +151,8 @@ class ThrottledReader(io.RawIOBase):
         self._pos = 0
         self._on_read = on_read
         self._high = 0
+        self.waited = 0.0       # secondes d'attente imposées par la limite de débit
+        self.read_seconds = 0.0  # secondes de lecture de la source (part lue en flux)
 
     def readable(self) -> bool:
         return True
@@ -181,11 +187,13 @@ class ThrottledReader(io.RawIOBase):
         if self._reader is not None:
             size = min(size, 8 * 1024 * 1024)   # lecture distante : par morceaux, jamais toute la part
         if self._limiter:
-            self._limiter.consume(size)
+            self.waited += self._limiter.consume(size)
         if self._data is not None:
             chunk = self._data[self._pos:self._pos + size].tobytes()
         elif self._reader is not None:
+            t0 = time.monotonic()
             chunk = self._reader.pread(size, self._offset + self._pos)
+            self.read_seconds += time.monotonic() - t0
             if len(chunk) != size:
                 raise IOError(tr("source raccourcie pendant l'envoi"))
         else:
