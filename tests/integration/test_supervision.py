@@ -95,7 +95,8 @@ def test_activity_totals_are_exact(tmp_path, make_profile, s3_endpoint):
     for i in range(40):
         write_file(src / f"f{i}.bin", 30_000 + i, i)
     write_file(src / "gros.bin", 9 * 1024 * 1024, 99)
-    p = make_profile(src, rate="4MiB/s")
+    # peu de fils et un débit bas : l'attente due à la limite domine même si le S3 de test répond lentement
+    p = make_profile(src, rate="1536KiB/s", workers=2)
     r = Job(p, tmp_path / "state").run()
     st = A.ActivityStore(tmp_path / "state")
     rows = st.slots(0, time.time() + 600)
