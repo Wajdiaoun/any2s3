@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "any2s3"
-version = "0.12.0"
+version = "0.12.1"
 description = "Migrate NFS, SMB and S3 data to S3 storage (Scality, MinIO, Ceph, AWS): web interface, resume, integrity checks, bandwidth schedule"
 keywords = ["s3", "nfs", "smb", "data-migration", "object-storage", "scality", "minio", "ceph", "backup", "rhel"]
 readme = "README.md"
