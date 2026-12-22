@@ -330,4 +330,15 @@ test -f /var/lib/any2s3/server.db
 ! systemctl is-active any2s3 >/dev/null 2>&1
 
 echo
+# 0.11 : tableaux de bord. Les lancements faits par nfs2s3 0.6.0 sont repris dans l'historique d'activité,
+# l'analyse désigne la cause des échecs, et les ressources du serveur se lisent avec le service durci
+OV=$(curl -sf -b /tmp/cj "$API/api/overview?period=24h")
+echo "$OV" | json '(d["totals"]["files"], d["totals"]["bytes"], d["runs"], sorted({r["job"] for r in d["recent"]}))'
+REPORTS=$(ls /var/lib/any2s3/jobs/*/reports/*-summary.json | wc -l)
+test "$(echo "$OV" | json 'd["runs"]["count"]')" = "$REPORTS" || fail "historique d'activité : $REPORTS lancements attendus"
+echo "$OV" | json 'd["totals"]["bytes"] > 0' | grep -x True >/dev/null || fail "historique d'activité vide"
+curl -sf -b /tmp/cj "$API/api/jobs/droits/insights" | json 'd["data"]["total"]["files"] > 0' | grep -x True >/dev/null || fail "analyse"
+sleep 3
+curl -sf -b /tmp/cj "$API/api/system" | json 'len(d["points"]) > 0 and d["mem_total"] > 0 and d["disk"]["free"] > 0' | grep -x True >/dev/null \
+    || fail "ressources du serveur"
 echo "OK : passage nfs2s3 → any2s3 vérifié"

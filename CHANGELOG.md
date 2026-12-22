@@ -2,6 +2,31 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.11.0] - 2026-12-22
+
+### Ajouté
+- **Tableau de bord d'activité** : volume ou fichiers par tâche sur 6 h, 24 h, 7, 30 ou 90 jours, comparaison avec la période précédente, débit moyen et pic, temps de copie, lancements réussis ou en échec, coupures ; derniers lancements de toutes les tâches.
+- **Historique durable** : volumes par tranche de 5 minutes (gardés 400 jours) et bilan de chaque lancement (`activity.db`), conservés après la rotation des journaux et la remise à zéro d'une tâche. Les lancements des versions précédentes encore présents sont repris à la mise à jour.
+- **Ressources du serveur** : processeur (dont any2s3 et l'attente disque), mémoire, réseau envoyé et reçu sur 2 heures, place du disque de suivi avec alerte. Un bond ou un VLAN n'est pas compté deux fois.
+- **Onglet Analyse** d'une tâche : périmètre copié / en échec / restant, causes d'échec regroupées avec leur explication, avancement par répertoire, répartition par taille (temps et débit par fichier), par type et par année, copies les plus longues.
+- **Ce qui limite la copie**, en direct et pour chaque lancement : lecture de la source, envoi vers le S3, contrôles S3, limite de débit ou mémoire, d'après le temps réellement passé par les fils, avec le réglage à regarder.
+- **Comparaison des lancements** dans l'historique : volume, débit, durée, échecs.
+- **Rapport de migration** par tâche, à imprimer ou enregistrer en PDF : verdict, périmètre, intégrité, échecs, courbe, répartitions, lancements.
+- API : `/api/overview`, `/api/system`, `/api/jobs/{nom}/insights`.
+
+### Changé
+- **Graphique du débit** : agrandissement d'une période à la souris, fichiers par seconde sur le même axe du temps, moyenne, médiane, plancher et maximum, heures rondes, valeurs en tableau, export CSV et image PNG.
+- Tableau de bord : la ligne entière d'une tâche est cliquable, chemins longs raccourcis (complets au survol), mini-courbe plus lisible.
+- L'onglet ouvert est dans l'adresse de la page : le lien se partage.
+- Espace visible entre les milliers ; un nombre et son unité restent sur la même ligne.
+
+### Corrigé
+- La courbe pouvait contenir un nombre de fichiers par seconde négatif au début de la nouvelle passe sur les échecs.
+
+### Tests
+- Chaque chiffre est comparé à une référence indépendante : fichiers sur disque, contenu du bucket, bilan du lancement, exports CSV du navigateur.
+- 2 millions de fichiers analysés en 12 s environ, à basse priorité, résultat gardé en mémoire. Aucun ralentissement mesurable de la copie par rapport à la 0.10.
+
 ## [0.10.0] - 2026-12-22
 
 ### Ajouté
