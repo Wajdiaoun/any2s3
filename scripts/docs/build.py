@@ -35,9 +35,9 @@ PAGES = {
 }
 META = {
     "en": {
-        "home": ("any2s3: migrate NFS, SMB and S3 data to S3 storage",
-                 "Free open source tool to migrate NFS, SMB or S3 data to S3 storage (Scality, MinIO, Ceph, AWS): "
-                 "web interface, resume, integrity checks, bandwidth schedule."),
+        "home": ("NFS to S3 migration tool, free and open source | any2s3",
+                 "Migrate a NAS, an NFS share or an S3 bucket to S3 storage (Scality, MinIO, Ceph, AWS): live progress, "
+                 "end time, resume after an outage, integrity checks."),
         "guide": ("How to migrate NFS files to S3 storage, step by step | any2s3",
                   "Move an NFS share to an S3 bucket: read-only mount, connection test, dry run, bandwidth limits, "
                   "handling failures, final pass and switch."),
@@ -49,9 +49,9 @@ META = {
                     "Datadobi and Komprise compared, limits included."),
     },
     "fr": {
-        "home": ("any2s3 : migrer des données NFS, SMB et S3 vers un stockage S3",
-                 "Logiciel libre et gratuit pour migrer des données NFS, SMB ou S3 vers un stockage S3 (Scality, MinIO, "
-                 "Ceph, AWS) : interface web, reprise, intégrité, planning."),
+        "home": ("Outil de migration NFS vers S3, gratuit et open source | any2s3",
+                 "Migrer un NAS, un partage NFS ou un bucket vers un stockage S3 (Scality, MinIO, Ceph, AWS) : avancement en "
+                 "direct, date de fin, reprise après coupure, intégrité."),
         "guide": ("Migrer des fichiers NFS vers S3, étape par étape | any2s3",
                   "Déplacer un partage NFS vers un bucket S3 : montage en lecture seule, test de connexion, simulation, "
                   "limite de débit, échecs, dernière passe et bascule."),
@@ -72,24 +72,51 @@ T = {
                goal="But", steps="Étapes", expected="Vérifié automatiquement", test="Test", contents="Sommaire",
                screen_fr="", skip="Aller au contenu", foot="Licence MIT. Code source, versions et signalements sur"),
 }
-FACTS = {
+# questions posées pendant une migration -> réponse ; {guide}, {compare} : liens
+ASK = {
     "en": [
-        ("Resumes where it stopped", "Each part confirmed by S3 is recorded. After a crash, an NFS or S3 outage or a reboot, "
-         "the copy resumes at the first missing part."),
-        ("Checks what it sends", "Every upload carries a checksum that S3 verifies. SHA-256 by default, or a full read-back of each object."),
-        ("Never deletes", "Nothing is deleted or changed on the source or on S3. A file modified during its copy is never marked as copied."),
-        ("Respects your network", "Weekly schedule with rate limits or pauses, editable while the copy runs. Works behind a proxy."),
-        ("Explains failures", "Each file that was not copied has a sheet with the cause and the command to run."),
-        ("Installs offline", "One RPM for RHEL 9 and Rocky Linux 9. No internet access, no agent, no license key."),
+        ("How far along is the migration, and when will it end?",
+         "The task page shows the percentage, the current rate, the files in progress and the estimated end, schedule included. "
+         "It also names what limits the copy: source, network, S3 or rate limit."),
+        ("What happens if the network, the NAS or the server goes down?",
+         "The copy resumes at the first missing part, by itself if you choose so. Parts already confirmed by S3 are not sent again."),
+        ("How do I check that every file arrived intact?",
+         "Every upload carries a checksum that S3 verifies: SHA-256 by default, or a full read-back of each object. "
+         "The final report gives the number of files copied, failed and remaining."),
+        ("Which files were not copied, and why?",
+         "Each failed file has a sheet with the cause, often a missing read permission, and the command to run."),
+        ("How do I copy without saturating the network?",
+         "Draw the office hours on a weekly schedule, with a rate limit or a pause. It can be changed while the copy runs."),
+        ("Does it cope with millions of files?",
+         "Search and live tracking were measured on a tracking database of 50 million simulated files: a file name is found in about a second. "
+         "The copy itself runs on a single server."),
+        ("Can I move buckets from MinIO or another S3 storage?",
+         "Yes, any S3-compatible bucket can be the source. Object versions and bucket policies are not copied. Try one bucket first."),
+        ("Why not simply use rclone?",
+         "rclone is excellent on the command line and supports far more storage types. any2s3 adds tracking of each file, explained failures, "
+         "a schedule and a report for one job: moving data to S3. {compare}"),
     ],
     "fr": [
-        ("Reprend là où la copie s'est arrêtée", "Chaque partie confirmée par le S3 est inscrite. Après un plantage, une coupure du NFS "
-         "ou du S3, ou un redémarrage, la copie reprend à la première partie manquante."),
-        ("Vérifie ce qu'il envoie", "Chaque envoi porte une empreinte contrôlée par le S3. SHA-256 par défaut, ou relecture complète de chaque objet."),
-        ("Ne supprime jamais rien", "Rien n'est supprimé ni modifié sur la source ou sur le S3. Un fichier modifié pendant sa copie n'est jamais marqué comme copié."),
-        ("Respecte votre réseau", "Planning hebdomadaire avec limites de débit ou pauses, modifiable pendant la copie. Fonctionne derrière un proxy."),
-        ("Explique les échecs", "Chaque fichier non copié a une fiche avec la cause et la commande à lancer."),
-        ("S'installe hors ligne", "Un seul RPM pour RHEL 9 et Rocky Linux 9. Sans accès internet, sans agent, sans clé de licence."),
+        ("Où en est la migration, et quand sera-t-elle finie ?",
+         "La page de la tâche montre le pourcentage, le débit, les fichiers en cours et la date de fin estimée, planning compris. "
+         "Elle indique aussi ce qui freine la copie : source, réseau, S3 ou limite de débit."),
+        ("Que se passe-t-il si le réseau, le NAS ou le serveur tombe ?",
+         "La copie reprend à la première partie manquante, toute seule si vous le choisissez. Les parties déjà confirmées par le S3 ne sont pas renvoyées."),
+        ("Comment vérifier que tous les fichiers sont bien arrivés ?",
+         "Chaque envoi porte une empreinte contrôlée par le S3 : SHA-256 par défaut, ou relecture complète de chaque objet. "
+         "Le rapport final donne le nombre de fichiers copiés, en échec et restants."),
+        ("Quels fichiers n'ont pas été copiés, et pourquoi ?",
+         "Chaque fichier en échec a une fiche avec la cause, souvent un droit de lecture manquant, et la commande à lancer."),
+        ("Comment copier sans saturer le réseau ?",
+         "Dessinez les heures de bureau sur un planning hebdomadaire, avec une limite de débit ou une pause. Il se modifie pendant la copie."),
+        ("Est-ce que cela tient avec des millions de fichiers ?",
+         "La recherche et le suivi en direct ont été mesurés sur un suivi de 50 millions de fichiers simulés : un nom de fichier est retrouvé en une seconde environ. "
+         "La copie elle-même tourne sur un seul serveur."),
+        ("Peut-on migrer des buckets depuis MinIO ou un autre S3 ?",
+         "Oui, tout bucket compatible S3 peut servir de source. Les versions d'objets et les politiques du bucket ne sont pas copiées. Commencez par un seul bucket."),
+        ("Pourquoi ne pas simplement utiliser rclone ?",
+         "rclone est excellent en ligne de commande et gère bien plus de stockages. any2s3 ajoute le suivi de chaque fichier, des échecs expliqués, "
+         "un planning et un rapport, pour un seul usage : migrer vers S3. {compare}"),
     ],
 }
 
@@ -234,19 +261,22 @@ def tests_html(lang: str) -> str:
 def home_html(lang: str) -> str:
     fr, up = lang == "fr", "../" if lang == "fr" else ""
     dash, rep = ("tableau-fr.png", "rapport-fr.png") if fr else ("tableau-en.png", "rapport-en.png")
-    h1 = "Migrer des données NFS, SMB et S3 vers un stockage S3" if fr else "Migrate NFS, SMB and S3 data to S3 storage"
+    h1 = "Migrer un NAS ou un partage NFS vers S3, en sachant toujours où vous en êtes" if fr else \
+        "Migrate a NAS or NFS share to S3, and always know where you stand"
     lead = ("any2s3 est un logiciel libre qui copie un partage de fichiers ou un bucket vers Scality, MinIO, Ceph, AWS ou tout autre "
             "stockage compatible S3, et qui se pilote depuis un navigateur." if fr else
             "any2s3 is open source software that copies a file share or a bucket to Scality, MinIO, Ceph, AWS or any other "
             "S3-compatible storage, driven from a browser.")
     get, guide = ("Télécharger le RPM", "Lire le guide de migration") if fr else ("Download the RPM", "Read the migration guide")
     g, te, co = (PAGES[k][1 if fr else 0].removeprefix("fr/") for k in ("guide", "tests", "compare"))
-    facts = "".join(f"<div><h3>{esc(a)}</h3><p>{esc(b)}</p></div>" for a, b in FACTS[lang])
+    see = f'<a href="{co}">{"Voir le comparatif" if fr else "See the comparison"}</a>.'
+    ask = "".join(f"<div><h3>{esc(a)}</h3><p>{esc(b).replace('{compare}', see)}</p></div>" for a, b in ASK[lang])
     alt1 = "Tableau de bord any2s3 : tâches, activité, derniers lancements et serveur" if fr else \
         "any2s3 dashboard: tasks, activity, latest runs and server"
     alt2 = "Rapport de migration any2s3 : verdict, intégrité, courbe de débit" if fr else \
         "any2s3 migration report: verdict, integrity, rate curve"
-    x = (dict(why="Ce que fait any2s3", src="Sources et destinations", inst="Installer sur RHEL 9 ou Rocky Linux 9",
+    x = (dict(why="Les questions qu'on vous posera pendant la migration", src="Sources et destinations", inst="Installer sur RHEL 9 ou Rocky Linux 9",
+              need="Un seul RPM, sans agent ni clé de licence. Seul python3.11 est pris dans AppStream ou dans votre miroir interne ; ensuite, aucun accès internet n'est nécessaire.",
               rep="Une preuve de fin de migration",
               rept="Chaque tâche produit un rapport à imprimer ou à enregistrer en PDF : verdict, périmètre, contrôle d'intégrité, "
                    "échecs, courbe de débit et lancements.",
@@ -258,7 +288,8 @@ def home_html(lang: str) -> str:
                    f'serveurs S3 de test : faites un essai sur votre stockage avant une vraie migration. <a href="{co}">Comparer avec les autres outils</a>.',
               tests=f'{len(CASES)} situations, des coupures aux fichiers illisibles, sont testées automatiquement et illustrées. '
                     f'<a href="{te}">Voir les cas de test</a>.', testh="Testé avant chaque version") if fr else
-         dict(why="What any2s3 does", src="Sources and destinations", inst="Install on RHEL 9 or Rocky Linux 9",
+         dict(why="The questions you will be asked during the migration", src="Sources and destinations", inst="Install on RHEL 9 or Rocky Linux 9",
+              need="One RPM, no agent and no license key. Only python3.11 comes from AppStream or your internal mirror; after that, no internet access is needed.",
               rep="Evidence that the migration is complete",
               rept="Each task produces a report to print or save as PDF: verdict, scope, integrity check, failures, rate curve and runs.",
               th=("Source", "Destination"), rows=[("NFS share mounted on the server", "Scality RING and ARTESCA"),
@@ -274,9 +305,9 @@ def home_html(lang: str) -> str:
     return f"""<div class="hero"><h1>{esc(h1)}</h1><p class="lead">{esc(lead)}</p>
 <p class="cta"><a class="btn" href="{REPO}/releases/latest">{get}</a> <a href="{g}">{guide}</a></p></div>
 <figure class="wide">{figure(dash, alt1, up, lazy=False)}</figure>
-<h2>{x['why']}</h2><div class="facts">{facts}</div>
+<h2>{x['why']}</h2><div class="facts">{ask}</div>
 <h2>{x['src']}</h2><div class="table" tabindex="0"><table><thead><tr><th>{x['th'][0]}</th><th>{x['th'][1]}</th></tr></thead><tbody>{rows}</tbody></table></div>
-<h2>{x['inst']}</h2><pre><code>{esc(cmd)}</code></pre>
+<h2>{x['inst']}</h2><pre><code>{esc(cmd)}</code></pre><p>{x['need']}</p>
 <h2>{x['rep']}</h2><p>{x['rept']}</p><figure>{figure(rep, alt2, up)}</figure>
 <h2>{x['testh']}</h2><p>{x['tests']}</p>
 <h2>{x['lim']}</h2><p>{x['limt']}</p>"""

@@ -26,7 +26,7 @@ main h3 { margin-top: 24px; }
 figure { margin: 20px 0; }
 figure img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 10px; background: #fff; }
 figcaption { color: var(--soft); font-size: 15px; margin-top: 8px; }
-.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 26px 40px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 30px 48px; }
 .facts h3 { margin-top: 0; }
 .facts p { margin: 0; color: var(--soft); }
 .table { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 16px 0; }

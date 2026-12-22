@@ -3,16 +3,16 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>any2s3: migrate NFS, SMB and S3 data to S3 storage</title>
-<meta name="description" content="Free open source tool to migrate NFS, SMB or S3 data to S3 storage (Scality, MinIO, Ceph, AWS): web interface, resume, integrity checks, bandwidth schedule.">
+<title>NFS to S3 migration tool, free and open source | any2s3</title>
+<meta name="description" content="Migrate a NAS, an NFS share or an S3 bucket to S3 storage (Scality, MinIO, Ceph, AWS): live progress, end time, resume after an outage, integrity checks.">
 <link rel="canonical" href="https://wajdiaoun.github.io/any2s3/">
 <link rel="alternate" hreflang="en" href="https://wajdiaoun.github.io/any2s3/">
 <link rel="alternate" hreflang="fr" href="https://wajdiaoun.github.io/any2s3/fr/">
 <link rel="alternate" hreflang="x-default" href="https://wajdiaoun.github.io/any2s3/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="any2s3">
-<meta property="og:title" content="any2s3: migrate NFS, SMB and S3 data to S3 storage">
-<meta property="og:description" content="Free open source tool to migrate NFS, SMB or S3 data to S3 storage (Scality, MinIO, Ceph, AWS): web interface, resume, integrity checks, bandwidth schedule.">
+<meta property="og:title" content="NFS to S3 migration tool, free and open source | any2s3">
+<meta property="og:description" content="Migrate a NAS, an NFS share or an S3 bucket to S3 storage (Scality, MinIO, Ceph, AWS): live progress, end time, resume after an outage, integrity checks.">
 <meta property="og:url" content="https://wajdiaoun.github.io/any2s3/">
 <meta property="og:locale" content="en_US">
 <meta property="og:image" content="https://wajdiaoun.github.io/any2s3/images/social.png">
@@ -20,21 +20,21 @@
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="images/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
-<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "en", "url": "https://wajdiaoun.github.io/any2s3/", "description": "Free open source tool to migrate NFS, SMB or S3 data to S3 storage (Scality, MinIO, Ceph, AWS): web interface, resume, integrity checks, bandwidth schedule.", "@type": "SoftwareApplication", "name": "any2s3", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Red Hat Enterprise Linux 9, Rocky Linux 9", "license": "https://opensource.org/license/mit", "downloadUrl": "https://github.com/Wajdiaoun/any2s3/releases/latest", "sameAs": "https://github.com/Wajdiaoun/any2s3", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}}</script>
+<script type="application/ld+json">{"@context": "https://schema.org", "inLanguage": "en", "url": "https://wajdiaoun.github.io/any2s3/", "description": "Migrate a NAS, an NFS share or an S3 bucket to S3 storage (Scality, MinIO, Ceph, AWS): live progress, end time, resume after an outage, integrity checks.", "@type": "SoftwareApplication", "name": "any2s3", "applicationCategory": "UtilitiesApplication", "operatingSystem": "Red Hat Enterprise Linux 9, Rocky Linux 9", "license": "https://opensource.org/license/mit", "downloadUrl": "https://github.com/Wajdiaoun/any2s3/releases/latest", "sameAs": "https://github.com/Wajdiaoun/any2s3", "image": "https://wajdiaoun.github.io/any2s3/images/social.png", "offers": {"@type": "Offer", "price": "0", "priceCurrency": "EUR"}}</script>
 </head>
 <body>
 <a class="skip" href="#content">Skip to content</a>
 <header><div class="bar"><a class="brand" href="./"><img src="images/logo.svg" alt="" width="30" height="30">any2s3</a>
 <nav><a href="migrate-nfs-to-s3.html">Guide</a><a href="test-cases.html">Test cases</a><a href="nfs-to-s3-tools.html">Comparison</a><a href="https://github.com/Wajdiaoun/any2s3">GitHub</a><a href="fr/" hreflang="fr" lang="fr">Français</a></nav></div></header>
 <main id="content" class="home">
-<div class="hero"><h1>Migrate NFS, SMB and S3 data to S3 storage</h1><p class="lead">any2s3 is open source software that copies a file share or a bucket to Scality, MinIO, Ceph, AWS or any other S3-compatible storage, driven from a browser.</p>
+<div class="hero"><h1>Migrate a NAS or NFS share to S3, and always know where you stand</h1><p class="lead">any2s3 is open source software that copies a file share or a bucket to Scality, MinIO, Ceph, AWS or any other S3-compatible storage, driven from a browser.</p>
 <p class="cta"><a class="btn" href="https://github.com/Wajdiaoun/any2s3/releases/latest">Download the RPM</a> <a href="migrate-nfs-to-s3.html">Read the migration guide</a></p></div>
 <figure class="wide"><img src="images/tests/tableau-en.png" alt="any2s3 dashboard: tasks, activity, latest runs and server" width="1440" height="1333" fetchpriority="high"></figure>
-<h2>What any2s3 does</h2><div class="facts"><div><h3>Resumes where it stopped</h3><p>Each part confirmed by S3 is recorded. After a crash, an NFS or S3 outage or a reboot, the copy resumes at the first missing part.</p></div><div><h3>Checks what it sends</h3><p>Every upload carries a checksum that S3 verifies. SHA-256 by default, or a full read-back of each object.</p></div><div><h3>Never deletes</h3><p>Nothing is deleted or changed on the source or on S3. A file modified during its copy is never marked as copied.</p></div><div><h3>Respects your network</h3><p>Weekly schedule with rate limits or pauses, editable while the copy runs. Works behind a proxy.</p></div><div><h3>Explains failures</h3><p>Each file that was not copied has a sheet with the cause and the command to run.</p></div><div><h3>Installs offline</h3><p>One RPM for RHEL 9 and Rocky Linux 9. No internet access, no agent, no license key.</p></div></div>
+<h2>The questions you will be asked during the migration</h2><div class="facts"><div><h3>How far along is the migration, and when will it end?</h3><p>The task page shows the percentage, the current rate, the files in progress and the estimated end, schedule included. It also names what limits the copy: source, network, S3 or rate limit.</p></div><div><h3>What happens if the network, the NAS or the server goes down?</h3><p>The copy resumes at the first missing part, by itself if you choose so. Parts already confirmed by S3 are not sent again.</p></div><div><h3>How do I check that every file arrived intact?</h3><p>Every upload carries a checksum that S3 verifies: SHA-256 by default, or a full read-back of each object. The final report gives the number of files copied, failed and remaining.</p></div><div><h3>Which files were not copied, and why?</h3><p>Each failed file has a sheet with the cause, often a missing read permission, and the command to run.</p></div><div><h3>How do I copy without saturating the network?</h3><p>Draw the office hours on a weekly schedule, with a rate limit or a pause. It can be changed while the copy runs.</p></div><div><h3>Does it cope with millions of files?</h3><p>Search and live tracking were measured on a tracking database of 50 million simulated files: a file name is found in about a second. The copy itself runs on a single server.</p></div><div><h3>Can I move buckets from MinIO or another S3 storage?</h3><p>Yes, any S3-compatible bucket can be the source. Object versions and bucket policies are not copied. Try one bucket first.</p></div><div><h3>Why not simply use rclone?</h3><p>rclone is excellent on the command line and supports far more storage types. any2s3 adds tracking of each file, explained failures, a schedule and a report for one job: moving data to S3. <a href="nfs-to-s3-tools.html">See the comparison</a>.</p></div></div>
 <h2>Sources and destinations</h2><div class="table" tabindex="0"><table><thead><tr><th>Source</th><th>Destination</th></tr></thead><tbody><tr><td>NFS share mounted on the server</td><td>Scality RING and ARTESCA</td></tr><tr><td>SMB/CIFS share mounted on the server</td><td>MinIO, Ceph</td></tr><tr><td>Local disk</td><td>AWS S3</td></tr><tr><td>S3 bucket</td><td>Other S3-compatible storage</td></tr></tbody></table></div>
 <h2>Install on RHEL 9 or Rocky Linux 9</h2><pre><code>sudo dnf install ./any2s3-*.el9.x86_64.rpm
 sudo any2s3 user add admin --role admin
-sudo systemctl enable --now any2s3</code></pre>
+sudo systemctl enable --now any2s3</code></pre><p>One RPM, no agent and no license key. Only python3.11 comes from AppStream or your internal mirror; after that, no internet access is needed.</p>
 <h2>Evidence that the migration is complete</h2><p>Each task produces a report to print or save as PDF: verdict, scope, integrity check, failures, rate curve and runs.</p><figure><img src="images/tests/rapport-en.png" alt="any2s3 migration report: verdict, integrity, rate curve" width="1440" height="1969" loading="lazy"></figure>
 <h2>Tested before every release</h2><p>21 situations, from outages to unreadable files, are tested automatically and illustrated. <a href="test-cases.html">See the test cases</a>.</p>
 <h2>Limits to know about</h2><p>A single server does the copy, NFSv4 and SMB ACLs are not kept, and the automated tests use test S3 servers: try it on your own storage before a real migration. <a href="nfs-to-s3-tools.html">Compare with other tools</a>.</p>
