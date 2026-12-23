@@ -28,6 +28,7 @@ echo "==> dépendances pour CPython $PYVER manylinux x86_64"
 python3 -m pip install -q --no-compile --target "$STAGE/lib" \
     --platform manylinux2014_x86_64 --platform manylinux_2_28_x86_64 --platform manylinux_2_34_x86_64 \
     --implementation cp --python-version "$PYVER" --only-binary=:all: \
+    -c "$ROOT/packaging/rpm/constraints.txt" \
     "$(ls "$WORK"/wheels/any2s3-*.whl)[web]"
 rm -rf "$STAGE/lib/bin"
 
