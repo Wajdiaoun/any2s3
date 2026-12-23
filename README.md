@@ -11,7 +11,7 @@
 - [How to migrate NFS files to S3, step by step](docs/MIGRATE-NFS-TO-S3.md)
 - [Test cases with screenshots](docs/TEST-CASES.md)
 - [Comparison with rclone, AWS DataSync, Datadobi and others](docs/COMPARISON.md)
-- [Download](https://github.com/Wajdiaoun/any2s3/releases/latest) · [Changelog](CHANGELOG.md) (in French)
+- [Download](https://github.com/Wajdiaoun/any2s3/releases/latest) · [Changelog](CHANGELOG.en.md)
 
 > **any2s3 was called nfs2s3** up to 0.6. Installing the any2s3 RPM on an nfs2s3 server replaces it and takes over its user (same UID/GID and groups), settings, accounts, encrypted secrets, copy journals and running jobs; the `nfs2s3` command, the `nfs2s3` service name, `NFS2S3_*` variables and old paths keep working (see [Upgrading from nfs2s3](#upgrading-from-nfs2s3)).
 
@@ -208,7 +208,60 @@ For a long copy, run without a terminal: `systemd-run --unit any2s3-projects /us
 | `any2s3 serve` | web interface (`--host`, `--port`, or `server.yaml`) |
 | `any2s3 user add/passwd/list/delete` | web interface accounts |
 
-Exit codes: `0` finished, `1` finished with failures, `3` interrupted (resumable), `64` usage error, `75` task already running. A profile contains no secret: it can be exported and reused as is on another server. The full profile reference, with every setting, is in the [French README](README.fr.md#profil) (`any2s3 profile init` writes a commented template in your language).
+Exit codes: `0` finished, `1` finished with failures, `3` interrupted (resumable), `64` usage error, `75` task already running. The settings of a profile are described in [Profile](#profile).
+
+## Profile
+
+`any2s3 profile init` writes a commented template in your language.
+
+```yaml
+version: 1
+name: projects
+source:
+  path: /mnt/nfs/projects
+  follow_symlinks: false          # links are skipped (and reported) by default
+  min_age: 15m                    # skip files modified less than 15 min ago
+  exclude: ["*.tmp", ".snapshot"]
+destination:
+  endpoint: https://s3.example.local
+  bucket: archive-projects
+  prefix: projects/
+  credentials: ref:s3-prod        # or "env" (AWS_ACCESS_KEY_ID...) or absent (~/.aws)
+  ca_bundle: /etc/pki/tls/certs/internal-ca.pem
+network:
+  proxy: http://proxy.example.local:8080
+  proxy_credentials: ref:proxy-corp
+  no_proxy: ["10.0.0.0/8", "*.example.local"]
+copy:
+  workers: 8                      # files in parallel
+  part_concurrency: 4             # parts in parallel
+  part_size: 64MiB
+  memory_budget: 1GiB
+  verify: sha256                  # none | size | sha256 | download
+  overwrite: if-different         # never | if-different | always
+  rate: 200MB/s                   # rate outside the windows (unlimited by default); always with the unit
+  preserve_metadata: true         # creation and access dates, uid, gid, mode as metadata
+logs:
+  level: files                    # errors | normal | files (one line per file) | debug
+  keep_runs: 30                   # runs kept (logs and reports)
+  lang: en                        # language of the log: fr (default) or en
+resilience:
+  source_unavailable: wait        # wait (wait, then resume automatically) | stop
+  s3_unavailable: wait
+  check_every: 30s
+  max_wait: 24h                   # 0: no limit
+  after_restart: auto             # auto | manual
+  quick_resume: true              # resume without a new scan
+  retry_passes: 1
+schedule:
+  timezone: Europe/Paris
+  windows:
+    - { days: [mon-fri], from: "08:00", to: "19:00", rate: 20MB/s }
+    - { days: [mon-fri], from: "19:00", to: "08:00", rate: unlimited }
+    - { days: [sat],     from: "10:00", to: "14:00", rate: pause }
+```
+
+A profile contains no secret: it can be exported (`any2s3 profile export`) and reused as is on another server. Unknown fields and invalid values are refused with a precise message.
 
 ## Troubleshooting: interface not responding
 
@@ -237,7 +290,7 @@ ANY2S3_BIG_TEST=6 pytest tests/integration/test_big.py   # 6 GiB file
 
 Each integration test runs against both moto and a disk-backed S3 test server; the suite covers `kill -9` resume, SIGINT, locking, lost uploads, random network cuts, authenticated proxy, rate limiting, scheduled pauses, files modified mid-upload, special files and non-UTF-8 names, both languages, and full journeys in Chrome (computer and phone), on Python 3.9 to 3.13. Interface: `cd web && npm ci && npm run build`.
 
-Every change is published as a new version on the [Releases](https://github.com/Wajdiaoun/any2s3/releases) page with its RPM; see the [CHANGELOG](CHANGELOG.md).
+Every change is published as a new version on the [Releases](https://github.com/Wajdiaoun/any2s3/releases) page with its RPM; see the [changelog](CHANGELOG.en.md).
 
 The original rclone-based Bash script is kept in [`legacy/any2s3.sh`](legacy/any2s3.sh).
 
