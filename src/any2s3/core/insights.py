@@ -16,7 +16,6 @@ KIB, MIB, GIB = 1024, 1024 ** 2, 1024 ** 3
 SIZE_EDGES = (64 * KIB, MIB, 16 * MIB, 128 * MIB, GIB, 10 * GIB, 100 * GIB)
 
 COPIED = f"('{J.DONE}','{J.SKIPPED}')"
-TODO = f"('{J.PENDING}','{J.IN_PROGRESS}')"
 # les éléments non copiables ou disparus ne font pas partie du volume à migrer
 SCOPE = f"status NOT IN ('{J.EXCLUDED}','{J.VANISHED}')"
 

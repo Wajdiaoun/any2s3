@@ -299,7 +299,6 @@ class Job:
         self.phases: list[tuple[float, str]] = [(time.time(), "init")]
         self.run_id = datetime.now().strftime("%Y%m%d-%H%M%S")
         self.tag = f"{profile.name}:"            # préfixe des fils : le journal d'activité les reconnaît
-        self.scan_stats: ScanStats | None = None
         self.scan_live: ScanStats | None = None
         self.journal: J.Journal | None = None
         self._lock_fd: int | None = None
@@ -703,7 +702,7 @@ class Job:
                 continue
             break
         if not self.quick_resume:
-            self.scan_stats = self.scan_live = sstats
+            self.scan_live = sstats
             result.scan = asdict(sstats)
             result.scan_seconds = sstats.seconds
             jrnl.set_meta("scan_complete", jrnl.get_meta("scan_id") or "")

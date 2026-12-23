@@ -22,7 +22,6 @@ import threading
 import time
 from datetime import datetime
 
-from botocore.exceptions import ClientError
 
 from ..profiles.model import Profile
 from ..secrets import SecretStore
@@ -31,7 +30,7 @@ from .fsmeta import birth_time_ns
 from .health import SourceHealth, is_suspect, s3_check
 from .keys import Excluder, KeyError_, relpath_to_key
 from .scanner import CONFIG_DIRS, ScanStats, SourceUnavailable, check_source_path, scan as scan_files
-from .transfer import READ_CHUNK, Interrupted, Requeued, SourceChanged, describe, is_retriable, mtime_str
+from .transfer import READ_CHUNK, Interrupted, Requeued, SourceChanged, _error_code, _http_status, describe, is_retriable, mtime_str
 
 log = logging.getLogger(__name__)
 
@@ -174,18 +173,6 @@ def seconds_ns(ns: int) -> int:
     return ns - ns % 1_000_000_000
 
 
-def _code(exc: BaseException) -> str:
-    if isinstance(exc, ClientError):
-        return str(exc.response.get("Error", {}).get("Code", ""))
-    return ""
-
-
-def _status(exc: BaseException) -> int:
-    if isinstance(exc, ClientError):
-        return int(exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") or 0)
-    return 0
-
-
 def _excluded(excl: Excluder, rel_txt: str) -> bool:
     """Comme pour des fichiers : un motif qui vise un « dossier » (.snapshot) exclut tout son contenu."""
     parts = rel_txt.split("/")
@@ -222,7 +209,7 @@ class S3Handle:
 
     # erreurs : une seule fonction pour les traduire, utilisée partout
     def _fail(self, exc: BaseException, what: str):
-        code, status = _code(exc), _status(exc)
+        code, status = _error_code(exc), _http_status(exc)
         if code in ("PreconditionFailed", "InvalidRange") or status in (412, 416):
             raise SourceChanged(tr('objet source remplacé pendant la copie : sera recopié au prochain passage')) from exc
         if code in ("NoSuchKey", "NotFound", "404") or status == 404:
@@ -393,10 +380,10 @@ class S3Source:
             try:
                 return self.client().list_objects_v2(**kwargs)
             except Exception as exc:  # noqa: BLE001
-                code = _code(exc)
+                code = _error_code(exc)
                 if code == "NoSuchBucket":
                     raise FileNotFoundError(tr('bucket source introuvable : {self_bucket} ({self_where})', self_bucket=self.bucket, self_where=self.where)) from exc
-                if code in ("AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch") or _status(exc) == 403:
+                if code in ("AccessDenied", "InvalidAccessKeyId", "SignatureDoesNotMatch") or _http_status(exc) == 403:
                     raise PermissionError(tr('source S3 : liste du bucket {self_bucket} refusée ({describe}) ; vérifier les identifiants de la source et leurs droits (s3:ListBucket)', self_bucket=self.bucket, describe=describe(exc))) from exc
                 if not is_retriable(exc):
                     raise RuntimeError(f"source S3 : {describe(exc)}") from exc

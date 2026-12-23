@@ -217,11 +217,6 @@ class Stats:
             self.inflight[fid] = self.inflight.get(fid, 0) + n
             self.last_event = time.time()
 
-    def add_sent(self, n: int) -> None:
-        with self._lock:
-            self.bytes_sent += n
-            self.last_event = time.time()
-
     def sent(self, fid: int, n: int) -> None:
         """Octets partis sur le réseau pour ce fichier (débit global et avancement du fichier)."""
         with self._lock:

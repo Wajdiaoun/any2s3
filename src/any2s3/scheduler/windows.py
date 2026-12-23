@@ -55,11 +55,6 @@ class Schedule:
                     return w.rate
         return self.default_rate
 
-    def describe_now(self) -> str:
-        from ..units import human_rate
-
-        return human_rate(self.rate_at())
-
     def _week(self) -> list[tuple[int, int, float | None]]:
         """Semaine découpée en segments de débit constant : (minute de début, minute de fin, débit),
         minutes comptées depuis lundi 00:00. Calculé une fois : le planning se répète chaque semaine."""
@@ -96,7 +91,6 @@ class Schedule:
             eff = capacity_bps if rate is None else min(rate, capacity_bps)
             return t + timedelta(seconds=remaining_bytes / eff) if eff > 0 else None
         segs = self._week()
-        week = 7 * 1440 * 60.0
         # position dans la semaine, en secondes depuis lundi 00:00 (heure locale)
         pos = (t.weekday() * 1440 + t.hour * 60 + t.minute) * 60.0 + t.second + t.microsecond / 1e6
         left = float(remaining_bytes)

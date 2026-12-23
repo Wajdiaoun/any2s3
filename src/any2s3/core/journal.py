@@ -275,10 +275,6 @@ class Journal:
                 return []
         return [{"at": a, "run": r, "kind": k, "code": c, "step": st, "message": m} for a, r, k, c, st, m in rows]
 
-    def del_meta(self, key: str) -> None:
-        with self._lock:
-            self._db.execute("DELETE FROM meta WHERE key=?", (key,))
-
     # --- scan ----------------------------------------------------------------
     def new_scan_id(self) -> int:
         current = int(self.get_meta("scan_id") or 0) + 1

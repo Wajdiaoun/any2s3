@@ -23,7 +23,7 @@ from ..core import activity, filesearch, insights, searchindex
 from ..core.diagnose import explain
 from ..core.engine import PHASE_LABELS, Job, JobLocked, TargetMismatch, target_change
 from ..core.keys import csv_text, display_path
-from ..core.logfiles import (erased_files, first_stamp, forward_lines, matching_lines_reversed, reverse_lines, run_files,
+from ..core.logfiles import (erased_files, first_stamp, forward_lines, matching_lines_reversed, run_files,
                              run_handler)
 from ..profiles.model import Profile
 from ..secrets import SecretStore
@@ -64,7 +64,6 @@ class NoFileEvents(logging.Filter):
         return record.name != "any2s3.files"
 
 
-_reverse_lines = reverse_lines   # ancien nom
 
 
 STATUS_FR = {J.DONE: N_("copié"), J.SKIPPED: N_("identique"), J.FAILED: N_("échec"), J.PENDING: N_("à copier"),

@@ -146,7 +146,6 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
             if rel_dir is None:
                 return
             batch: list = []
-            subdirs = 0
             try:
                 if halted():
                     continue
@@ -198,7 +197,6 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                                     seen_dirs.add(ident)
                             with pending_lock:
                                 pending[0] += 1
-                            subdirs += 1
                             dirs.put(rel)
                         elif st.S_ISREG(s.st_mode):
                             batch.append(entry_for_file(rel, s))
