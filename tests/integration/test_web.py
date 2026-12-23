@@ -456,3 +456,36 @@ def test_csv_exports_are_not_formulas(server, s3_endpoint, bucket):
     wait_done(c, "csv")
     text = c.get("/api/jobs/csv/files.csv").text
     assert ";'=cmd|calc!A1;" in text and ";normal.txt;" in text
+
+
+def test_unknown_names_and_extreme_values(server, s3_endpoint, bucket):
+    c, tmp = server
+    (tmp / "racine" / "a.txt").write_text("a")
+    login(c, "olivier")
+    c.put("/api/profiles/p", json=profile_body(tmp / "racine", s3_endpoint, bucket), headers=H)
+    assert c.post("/api/jobs/p/files/1/retry", headers=H).status_code == 404          # jamais lancée
+    c.post("/api/jobs/p/start", json={}, headers=H)
+    wait_done(c, "p")
+    assert c.post("/api/jobs/inconnu/files/1/retry", headers=H).status_code == 404
+    assert c.post("/api/jobs/%2e%2e/files/1/retry", headers=H).status_code == 422
+    assert c.post("/api/jobs/p/files/999/retry", headers=H).status_code == 404
+    assert c.post("/api/jobs/p/files/1/retry", headers=H).status_code == 200
+    assert not (tmp / "state" / "jobs" / "inconnu").exists() and not (tmp / "state" / "journal.db").exists()
+
+    for url, code in (("files?status=done&limit=-1", 200), (f"files?offset={10 ** 30}", 200), (f"files/{10 ** 30}", 422),
+                      (f"files/search?after={10 ** 30}", 422), ("files/search?since=0001-01-01", 422),
+                      ("files.csv?until=9999-12-31", 200)):
+        r = c.get(f"/api/jobs/p/{url}")
+        assert r.status_code == code, (url, r.status_code)
+    login(c, "alice")
+    assert len(c.get("/api/audit?limit=-1").json()) == 1
+
+
+def test_audit_is_purged_only_on_request(tmp_path):
+    db = ServerDB(tmp_path / "server.db")
+    db.audit("a", "vieux")
+    db._db.execute("UPDATE audit SET at=at-40*86400")
+    db.audit("a", "neuf")
+    assert db.purge_audit(0) == 0 and len(db.audit_log()) == 2
+    assert db.purge_audit(30) == 1 and [e["action"] for e in db.audit_log()] == ["neuf"]
+    db.close()

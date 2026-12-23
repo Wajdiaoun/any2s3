@@ -5,4 +5,5 @@ secure_cookies: true     # true derrière HTTPS
 session_hours: 12
 browse_roots:            # répertoires que l'explorateur de l'interface peut parcourir
   - /mnt
+audit_days: 0            # journal d'audit : jours gardés (effacé au démarrage) ; 0 = tout garder
 resume_on_start: true    # relance les tâches interrompues par un arrêt du service ou un reboot

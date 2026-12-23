@@ -260,6 +260,8 @@ sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
 
 L'API est documentée sur `/api/docs` (une fois connecté).
 
+Le journal d'audit est gardé sans limite ; `audit_days: 365` dans `/etc/any2s3/server.yaml` efface au démarrage du service les entrées de plus d'un an.
+
 
 ## Supervision
 

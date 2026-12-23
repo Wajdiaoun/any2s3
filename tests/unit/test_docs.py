@@ -139,3 +139,20 @@ def test_documented_cases_are_real_tests():
     for name, path, *_ in cases.SYSTEM:
         assert f"def {name}(" in (ROOT / path).read_text("utf-8"), name
     assert "def test_pause_never_speeds_up_uploads_in_progress(" in (ROOT / "tests/unit/test_basics.py").read_text("utf-8")
+
+
+def test_deployment_copies_do_not_drift():
+    """Le service et la configuration nginx existent en deux exemplaires (deploy/ et paquet RPM ou ISO)."""
+    import re
+
+    def unit(path):
+        own = ("Documentation=", "ExecStart=", "EnvironmentFile=", "#")
+        return [x for x in (ROOT / path).read_text(encoding="utf-8").splitlines() if x.strip() and not x.startswith(own)]
+
+    assert unit("deploy/systemd/any2s3.service") == unit("packaging/rpm/any2s3.service")
+
+    def nginx(path):
+        text = re.sub(r"#.*", "", (ROOT / path).read_text(encoding="utf-8"))
+        return {" ".join(m.split()) for m in re.findall(r"^\s*((?:proxy_|ssl_protocols|client_max|add_header)[^;]*);", text, re.M)}
+
+    assert nginx("deploy/nginx/any2s3.conf") == nginx("iso/ks.cfg")

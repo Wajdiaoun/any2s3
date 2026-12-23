@@ -66,7 +66,7 @@ mkdir -p "$ROOT/dist"
 MKKS_ARGS=(--ks "$WORK/ks.cfg" --add "$REPO"
            -R "Install Rocky Linux" "Installer any2s3 (EFFACE le premier disque) - Rocky Linux"
            -R "Test this media & install Rocky Linux" "Tester le support puis installer any2s3 - Rocky Linux")
-if mkksiso --help 2>&1 | grep -q -- '--rm-args'; then
+if [[ "$(mkksiso --help 2>&1)" == *--rm-args* ]]; then
     MKKS_ARGS+=(--rm-args "rd.live.check")
 fi
 rm -f "$OUT"

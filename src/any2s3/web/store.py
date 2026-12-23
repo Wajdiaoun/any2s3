@@ -38,6 +38,7 @@ class ServerConfig(BaseModel):
     session_hours: float = 12
     max_login_failures: int = 5
     lockout_minutes: float = 5
+    audit_days: float = 0            # audit gardé ce nombre de jours (effacé au démarrage) ; 0 : toujours
     resume_on_start: bool = True     # relance les tâches interrompues par un arrêt du service
 
     @classmethod
@@ -239,6 +240,13 @@ class ServerDB:
             self._db.execute("INSERT INTO audit(at, username, action, target, detail) VALUES(?,?,?,?,?)",
                              (time.time(), username, action, target, json.dumps(detail, ensure_ascii=False) if detail else None))
 
+    def purge_audit(self, days: float) -> int:
+        """Efface les entrées plus anciennes que `days` jours ; 0 : tout garder."""
+        if days <= 0:
+            return 0
+        with self._lock:
+            return self._db.execute("DELETE FROM audit WHERE at < ?", (time.time() - days * 86400,)).rowcount
+
     def audit_log(self, limit: int = 200) -> list[dict]:
         with self._lock:
             rows = self._db.execute("SELECT at, username, action, target, detail FROM audit ORDER BY id DESC LIMIT ?",
@@ -274,7 +282,10 @@ class ProfileStore:
         p = self.path(profile.name)
         tmp = p.with_suffix(".tmp")
         with self._lock:
-            tmp.write_text(profile.to_yaml(), encoding="utf-8")
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.write(profile.to_yaml())
+                fh.flush()
+                os.fsync(fh.fileno())     # une coupure de courant ne laisse pas un profil vide
             os.replace(tmp, p)
 
     def delete(self, name: str) -> None:

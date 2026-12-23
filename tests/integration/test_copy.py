@@ -326,3 +326,32 @@ def test_unreachable_s3_stops_without_failures(tmp_path, make_profile):
     assert res.counts.get(J.PENDING, [0])[0] == 60 and res.files_failed == 0
     assert res.outages and res.outages[0]["kind"] == "s3" and res.outages[0]["stopped"]
     assert time.time() - t0 < 60
+
+
+@pytest.mark.parametrize("exc, message", [
+    (__import__("sqlite3").OperationalError("database or disk is full"), "suivi de la tâche impossible à écrire"),
+    (RuntimeError("bug"), "n'ont pas pu être traités"),
+])
+def test_never_completed_when_files_are_left(tmp_path, make_profile, monkeypatch, exc, message):
+    """Un fichier dont le statut ne peut pas être écrit : jamais « terminé », et pas de passes en boucle."""
+    src = tmp_path / "src"
+    for i in range(5):
+        write_file(src / f"f{i}", 100, i)
+    real, passes = J.Journal.set_status, []
+
+    def broken(self, fid, *a, **k):
+        if fid == 3:
+            raise exc
+        return real(self, fid, *a, **k)
+
+    copy_pass = Job._copy_pass
+    monkeypatch.setattr(J.Journal, "set_status", broken)
+    monkeypatch.setattr(Job, "_copy_pass", lambda self, *a: (passes.append(1), copy_pass(self, *a))[1])
+    profile = make_profile(src)
+    res = Job(profile, tmp_path / "state").run()
+    assert res.status == "failed" and message in res.error
+    assert len(passes) == 1
+
+    monkeypatch.setattr(J.Journal, "set_status", real)     # disque réparé : la relance finit le travail
+    res = Job(profile, tmp_path / "state").run()
+    assert res.status == "completed" and res.counts[J.DONE][0] + res.counts.get(J.SKIPPED, (0,))[0] == 5

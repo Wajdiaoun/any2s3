@@ -1054,4 +1054,8 @@ EN = {
         'secret {ref!r} is reserved for proxy {allowed}, not {asked}',
     "pas d'identifiant dans l'adresse du proxy : l'enregistrer dans Administration › Secrets et le choisir dans « Identifiant proxy »":
         'no credentials in the proxy address: save them in Administration › Secrets and pick them in "Proxy credentials"',
+    "suivi de la tâche impossible à écrire ({exc}) : vérifier la place et l'état du disque du serveur ({dir}), puis relancer":
+        "task tracking cannot be written ({exc}): check the server's disk space and health ({dir}), then run again",
+    "{left} fichier(s) n'ont pas pu être traités (erreur inattendue, voir le journal) : relancer la tâche":
+        '{left} file(s) could not be processed (unexpected error, see the log): run the task again',
 }

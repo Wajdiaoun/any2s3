@@ -852,8 +852,12 @@ class JobManager:
         if self.running(name):
             raise JobLocked(tr('la tâche tourne : relancer les échecs après son arrêt, ou utiliser « Relancer les échecs »'))
         self._not_converting(name)
+        if not self.journal_path(name).exists():
+            raise KeyError(file_id)
         j = J.Journal(self.journal_path(name))
         try:
+            if j.file_detail(file_id) is None:
+                raise KeyError(file_id)
             j.set_status(file_id, J.PENDING)
         finally:
             j.close()

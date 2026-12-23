@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import queue
 import threading
 import time
@@ -750,16 +751,16 @@ class Job:
         self.throughput.start(self.stats.bytes_sent, self.stats.files_finished)
         copy_t0 = time.time()
         try:
-            self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING, J.FAILED))
+            errors = self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING, J.FAILED))
             extra = 0
             # fichiers remis en file pendant une coupure : une passe de plus après le retour
-            while not self.stop.is_set() and extra < 1000:
+            while not errors and not self.stop.is_set() and extra < 1000:
                 c = jrnl.counts()
                 requeued = c.get(J.PENDING, (0, 0))[0] + c.get(J.IN_PROGRESS, (0, 0))[0]
                 if not requeued or not self.wait_healthy():
                     break
                 log.info(tr('%d fichier(s) remis en file pendant une coupure : nouvelle passe'), requeued)
-                self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING))
+                errors = self._copy_pass(jrnl, uploader, (J.IN_PROGRESS, J.PENDING))
                 extra += 1
             for _ in range(retry_passes):
                 if self.stop.is_set():
@@ -779,9 +780,17 @@ class Job:
             result.status, result.error = "failed", self.fatal
         elif self.stop.is_set():
             result.status, result.error = "interrupted", self.fatal
+        else:
+            c = jrnl.counts()
+            left = c.get(J.PENDING, (0, 0))[0] + c.get(J.IN_PROGRESS, (0, 0))[0]
+            if left:   # jamais « terminé » tant qu'il reste des fichiers à copier
+                result.status = "failed"
+                result.error = tr("{left} fichier(s) n'ont pas pu être traités (erreur inattendue, voir le journal) : relancer la tâche", left=left)
+                log.error(result.error)
         return self._finish(jrnl, result, t0)
 
-    def _copy_pass(self, jrnl: J.Journal, uploader: Uploader, statuses: tuple[str, ...]) -> None:
+    def _copy_pass(self, jrnl: J.Journal, uploader: Uploader, statuses: tuple[str, ...]) -> list[BaseException]:
+        """Une passe sur les fichiers de ces statuts ; renvoie les erreurs inattendues (hors échecs de fichiers)."""
         workers = self.profile.copy_.workers
         q: queue.Queue = queue.Queue(maxsize=workers * 4)
         errors: list[BaseException] = []
@@ -801,6 +810,11 @@ class Job:
                 except BaseException as exc:  # noqa: BLE001  (bug : on ne perd pas le worker en silence)
                     log.exception(tr('erreur inattendue sur %s'), display_path(row.relpath))
                     errors.append(exc)
+                    if isinstance(exc, sqlite3.Error) and not self.fatal:
+                        # sans suivi, chaque fichier serait envoyé sans être noté : on s'arrête là
+                        self.fatal = tr("suivi de la tâche impossible à écrire ({exc}) : vérifier la place et l'état du disque du serveur ({dir}), puis relancer", exc=exc, dir=self.dir)
+                        log.error(self.fatal)
+                        self.stop.set()
 
         threads = [threading.Thread(target=worker, name=f"{self.tag}worker-{i}", daemon=True) for i in range(workers)]
         for t in threads:
@@ -820,6 +834,7 @@ class Job:
                 q.put(None)
             for t in threads:
                 t.join()
+        return errors
 
     def _sample(self) -> None:
         """Mesure du débit et point de courbe (appelé chaque seconde par le moniteur)."""

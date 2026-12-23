@@ -14,7 +14,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -49,6 +49,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 
 # ------------------------------------------------------------------ schémas
+RowId = Annotated[int, Field(ge=0, lt=2 ** 63)]     # entier que SQLite sait lire
+
+
 class LoginIn(BaseModel):   # ouvert sans connexion : longueurs bornées, l'identifiant est écrit dans l'audit
     username: str = Field(max_length=64)
     password: str = Field(max_length=1024)
@@ -113,6 +116,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
 
     @asynccontextmanager
     async def lifespan(_app):
+        db.purge_audit(cfg.audit_days)
         jobs.backfill_activity()   # avant toute reprise : les lancements passés d'abord
         system.start()
         if cfg.resume_on_start:
@@ -486,7 +490,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def job_files(name: str, status: str = "failed", limit: int = 100, offset: int = 0, q: str = "",
                   order: Literal["recent", "path", "size", "id"] = "recent", user: User = Depends(viewer)):
         """Fichiers de la tâche avec heures de copie : statut(s) séparés par des virgules, recherche, tri."""
-        return jobs.files(name, _statuses(status), min(limit, 1000), max(offset, 0), search=q[:200], order=order)
+        return jobs.files(name, _statuses(status), max(1, min(limit, 1000)), max(0, min(offset, 10 ** 9)), search=q[:200], order=order)
 
     def _file_query(name: str, status: str, q: str, folder: str, since: str, until: str, **more) -> filesearch.Query:
         p = get_profile(name)
@@ -496,7 +500,8 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
                 return None
             try:
                 t = datetime.fromisoformat(v)
-            except ValueError:
+                t.timestamp()
+            except (ValueError, OverflowError, OSError):   # date illisible, ou hors de portée (an 1)
                 raise HTTPException(422, tr('date non reconnue : {v}', v=v)) from None
             # « jusqu'à 14:30 » comprend toute la minute, « jusqu'au 22 » toute la journée
             return t.timestamp() + (0 if not end else 86399.999 if len(v) == 10 else 59.999 if len(v) == 16 else 0.999)
@@ -508,7 +513,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     @app.get("/api/jobs/{name}/files/search")
     def job_files_search(name: str, status: str = "", q: str = "", folder: str = "", since: str = "", until: str = "",
                          order: Literal["recent", "path", "size", "id"] = "recent", limit: int = 100,
-                         after: int | None = None, user: User = Depends(viewer)):
+                         after: RowId | None = None, user: User = Depends(viewer)):
         """Recherche de fichiers : texte dans le chemin, répertoire, statuts, période de copie. `after` : id du
         dernier fichier reçu, pour la page suivante. `partial` : arrêtée au bout du temps accordé."""
         query = _file_query(name, status, q, folder, since, until, order=order, limit=max(1, min(limit, 1000)), after=after)
@@ -594,14 +599,14 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
                                  headers={"Content-Disposition": f'attachment; filename="{name}-recherche.log"'})
 
     @app.get("/api/jobs/{name}/files/{file_id}")
-    def job_file(name: str, file_id: int, user: User = Depends(viewer)):
+    def job_file(name: str, file_id: RowId, user: User = Depends(viewer)):
         d = jobs.file_detail(get_profile(name), file_id)
         if d is None:
             raise HTTPException(404, tr('fichier inconnu dans le suivi de cette tâche'))
         return d
 
     @app.post("/api/jobs/{name}/files/{file_id}/check")
-    def job_file_check(name: str, file_id: int, user: User = Depends(operator)):
+    def job_file_check(name: str, file_id: RowId, user: User = Depends(operator)):
         p = get_profile(name)
         if jobs.file_detail(p, file_id) is None:
             raise HTTPException(404, tr('fichier inconnu dans le suivi de cette tâche'))
@@ -613,11 +618,14 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         return res
 
     @app.post("/api/jobs/{name}/files/{file_id}/retry")
-    def job_retry_file(name: str, file_id: int, user: User = Depends(operator)):
+    def job_retry_file(name: str, file_id: RowId, user: User = Depends(operator)):
+        get_profile(name)
         try:
             jobs.retry_file(name, file_id)
         except JobLocked as exc:
             raise HTTPException(409, str(exc))
+        except KeyError:
+            raise HTTPException(404, tr('fichier inconnu dans le suivi de cette tâche')) from None
         db.audit(user.username, "file_retry", name, {"file_id": file_id})
         return {"ok": True}
 
@@ -694,7 +702,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
 
     @app.get("/api/audit")
     def audit_log(limit: int = 200, user: User = Depends(admin)):
-        return db.audit_log(min(limit, 2000))
+        return db.audit_log(max(1, min(limit, 2000)))
 
     # ------------------------------------------------------------ explorateur
     @app.get("/api/browse")
