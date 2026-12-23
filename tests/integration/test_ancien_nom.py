@@ -38,7 +38,12 @@ def test_secrets_ecrits_par_nfs2s3_relus(etat_06):
     assert sorted(store.names()) == ["proxy-corp", "s3-prod"]
     creds = resolve_s3_credentials("ref:s3-prod", store)
     assert (creds.access_key, creds.secret_key) == ("AKIAANCIEN", "cle-secrete-0.6")
-    assert resolve_proxy_credentials("ref:proxy-corp", store) == ("wajdi", "proxy-0.6")
+    # identifiant proxy d'avant la 0.12.2 : sans adresse de proxy, il n'est plus envoyé nulle part…
+    with pytest.raises(ValueError, match="aucune adresse de proxy"):
+        resolve_proxy_credentials("ref:proxy-corp", store, "http://proxy:8080")
+    # … jusqu'à ce qu'il soit enregistré à nouveau avec elle
+    store.set("proxy-corp", {**store.get("proxy-corp"), "proxy": "http://proxy:8080"})
+    assert resolve_proxy_credentials("ref:proxy-corp", store, "http://proxy:8080/") == ("wajdi", "proxy-0.6")
     # un secret ajouté par any2s3 garde le même format : nfs2s3 0.6 saurait encore le lire
     store.set("nouveau", {"kind": "s3", "access_key": "A", "secret_key": "B"})
     assert (etat_06 / "secrets.enc").read_bytes().startswith(b"NFS2S3v1")

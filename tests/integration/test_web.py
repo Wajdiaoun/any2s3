@@ -333,3 +333,126 @@ def test_jobs_resume_after_service_restart(tmp_path, s3_endpoint, bucket, s3):
     assert not (state / "jobs" / "reboot" / ".running").exists()
     head = s3.head_object(Bucket=bucket, Key="web/gros.bin")
     assert head["ContentLength"] == 30 * MiB
+
+
+# ------------------------------------------------------------------ audit de sécurité (0.12.2)
+def test_internal_directories_are_never_copied(server, s3_endpoint, s3, bucket):
+    """Un opérateur ne peut pas envoyer la clé maître et les secrets vers son S3."""
+    c, tmp = server
+    state = tmp / "state"
+    login(c, "alice")
+    assert c.put("/api/secrets/s", json={"kind": "s3", "access_key": "a", "secret_key": "b"}, headers=H).status_code == 200
+    login(c, "olivier")
+    for bad in (state, state / "jobs", tmp / "x" / ".." / "state", "/etc/any2s3"):
+        r = c.put("/api/profiles/vol", json=profile_body(bad, s3_endpoint, bucket), headers=H)
+        assert r.status_code == 422 and r.json()["detail"][0]["loc"] == "source.path", bad
+    data = {"name": "vol", **profile_body(state, s3_endpoint, bucket)}
+    assert c.post("/api/profiles/import", json={"yaml": yaml.safe_dump(data)}, headers=H).status_code == 422
+
+    # par un lien : le profil s'enregistre (aucune lecture du disque), le lancement est refusé
+    (tmp / "lien").symlink_to(state)
+    assert c.put("/api/profiles/vol", json=profile_body(tmp / "lien", s3_endpoint, bucket), headers=H).status_code == 200
+    r = c.post("/api/profiles/vol/test?wait=true", headers=H).json()
+    assert r["steps"][0]["status"] == "fail" and "interne" in r["steps"][0]["detail"]
+    c.post("/api/jobs/vol/start", json={}, headers=H)
+    st = wait_done(c, "vol")
+    assert st["status"] == "error" and "interne" in st["error"]
+
+    # depuis le répertoire parent, avec des liens suivis : tout sauf l'état
+    (tmp / "racine" / "a.txt").write_text("bonjour")
+    (tmp / "racine" / "vers-etat").symlink_to(state)
+    (tmp / "racine" / "cle").symlink_to(state / "master.key")
+    body = profile_body(tmp, s3_endpoint, bucket)
+    body["source"]["follow_symlinks"] = True
+    assert c.put("/api/profiles/tout", json=body, headers=H).status_code == 200
+    assert c.post("/api/jobs/tout/start", json={}, headers=H).status_code == 200
+    assert wait_done(c, "tout")["status"] == "completed"
+    keys = [o["Key"] for o in s3.list_objects_v2(Bucket=bucket).get("Contents", [])]
+    assert "web/racine/a.txt" in keys
+    assert not [k for k in keys if "state" in k or "etat" in k or "lien" in k or "cle" in k], keys
+
+
+def test_proxy_credentials_stay_with_their_proxy(server, s3_endpoint, bucket):
+    c, tmp = server
+    login(c, "alice")
+    sec = {"kind": "proxy", "username": "svc", "password": "p"}
+    assert c.put("/api/secrets/px", json=sec, headers=H).status_code == 422                   # adresse obligatoire
+    assert c.put("/api/secrets/px", json={**sec, "proxy": "http://u:p@h:1"}, headers=H).status_code == 422
+    assert c.put("/api/secrets/px", json={**sec, "proxy": "http://127.0.0.1:9"}, headers=H).status_code == 200
+    login(c, "olivier")
+    body = profile_body(tmp / "racine", s3_endpoint, bucket)
+    body["network"] = {"proxy": "http://127.0.0.1:10", "proxy_credentials": "ref:px"}
+    assert c.put("/api/profiles/p", json=body, headers=H).status_code == 200
+    steps = {s["id"]: s for s in c.post("/api/profiles/p/test?wait=true", headers=H).json()["steps"]}
+    assert steps["proxy"]["status"] == "fail" and "réservé au proxy http://127.0.0.1:9" in steps["proxy"]["detail"]
+
+    # mot de passe écrit dans l'adresse : refusé ; un ancien profil est masqué à l'affichage et à l'export
+    body["network"] = {"proxy": "http://bob:tres-secret@proxy:3128"}
+    r = c.put("/api/profiles/p", json=body, headers=H)
+    assert r.status_code == 422 and r.json()["detail"][0]["loc"] == "network.proxy"
+    f = tmp / "state" / "profiles" / "p.yaml"
+    f.write_text(yaml.safe_dump({"name": "p", **body}))
+    login(c, "victor")
+    for url in ("/api/profiles/p", "/api/profiles/p/export", "/api/profiles"):
+        r = c.get(url)
+        assert r.status_code == 200 and "tres-secret" not in r.text, url
+    assert "***@proxy:3128" in c.get("/api/profiles/p").text
+
+
+def test_lockout_holds_under_parallel_attempts(server):
+    from concurrent.futures import ThreadPoolExecutor
+
+    c, _ = server
+
+    def attempt(i):
+        return c.post("/api/auth/login", json={"username": "victor", "password": f"faux{i}"}, headers=H).status_code
+
+    with ThreadPoolExecutor(20) as ex:
+        codes = list(ex.map(attempt, range(40)))
+    assert codes.count(401) == 5 and codes.count(429) == 35
+    assert login(c, "olivier")           # les autres comptes ne sont pas touchés
+    # une connexion réussie efface les échecs précédents
+    for _ in range(3):
+        for _ in range(4):
+            assert c.post("/api/auth/login", json={"username": "alice", "password": "faux"}, headers=H).status_code == 401
+        login(c, "alice")
+
+
+def test_login_input_is_bounded_and_docs_need_a_session(server):
+    c, tmp = server
+    for body in ({"username": "Z" * 100000, "password": "x"}, {"username": "z", "password": "x" * 100000}):
+        assert c.post("/api/auth/login", json=body, headers=H).status_code == 422
+    for url in ("/api/docs", "/api/openapi.json"):
+        assert c.get(url).status_code == 401
+    login(c, "victor")
+    assert "/api/profiles" in c.get("/api/openapi.json").json()["paths"]
+    r = c.get("/api/docs")
+    assert r.status_code == 200 and "cdn.jsdelivr.net" in r.headers["content-security-policy"]
+    assert "jsdelivr" not in c.get("/api/health").headers["content-security-policy"]
+
+
+def test_cookie_is_secure_behind_https(server):
+    c, _ = server
+    body = {"username": "alice", "password": PWD}
+    assert "secure" not in c.post("/api/auth/login", json=body, headers=H).headers["set-cookie"].lower()
+    r = c.post("https://testserver/api/auth/login", json=body, headers=H)
+    assert "secure" in r.headers["set-cookie"].lower()
+
+
+def test_names_with_a_newline_are_refused(server):
+    c, tmp = server
+    login(c, "alice")
+    assert c.post("/api/users", json={"username": "bob\n", "password": PWD}, headers=H).status_code == 422
+    assert c.put("/api/profiles/p%0A", json=profile_body(tmp, "http://x", "bucket"), headers=H).status_code == 422
+
+
+def test_csv_exports_are_not_formulas(server, s3_endpoint, bucket):
+    c, tmp = server
+    (tmp / "racine" / "=cmd|calc!A1").write_text("a")
+    (tmp / "racine" / "normal.txt").write_text("a")
+    login(c, "olivier")
+    c.put("/api/profiles/csv", json=profile_body(tmp / "racine", s3_endpoint, bucket), headers=H)
+    c.post("/api/jobs/csv/start", json={}, headers=H)
+    wait_done(c, "csv")
+    text = c.get("/api/jobs/csv/files.csv").text
+    assert ";'=cmd|calc!A1;" in text and ";normal.txt;" in text

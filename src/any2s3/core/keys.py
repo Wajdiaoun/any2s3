@@ -10,6 +10,11 @@ import os
 MAX_KEY_BYTES = 1024
 
 
+def csv_text(v: str) -> str:
+    """Texte d'une cellule CSV : Excel exécuterait un nom de fichier qui commence comme une formule."""
+    return "'" + v if v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
+
+
 def display_path(relpath: bytes) -> str:
     """Chemin affichable et journalisable même s'il n'est pas en UTF-8 valide."""
     return relpath.decode("utf-8", errors="backslashreplace")

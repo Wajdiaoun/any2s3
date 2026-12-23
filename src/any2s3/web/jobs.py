@@ -22,7 +22,7 @@ from dataclasses import asdict
 from ..core import activity, filesearch, insights, searchindex
 from ..core.diagnose import explain
 from ..core.engine import PHASE_LABELS, Job, JobLocked, TargetMismatch, target_change
-from ..core.keys import display_path
+from ..core.keys import csv_text, display_path
 from ..core.logfiles import (erased_files, first_stamp, forward_lines, matching_lines_reversed, reverse_lines, run_files,
                              run_handler)
 from ..profiles.model import Profile
@@ -735,10 +735,10 @@ class JobManager:
             for rows in filesearch.batches(j, q):
                 for r in rows:
                     v = self._file_view(r)
-                    w.writerow([tr(STATUS_FR.get(v["status"], v["status"])), v["path"], v["key"] or "", v["size"],
+                    w.writerow([tr(STATUS_FR.get(v["status"], v["status"])), csv_text(v["path"]), csv_text(v["key"] or ""), v["size"],
                                 fmt(v["mtime"]), fmt(v["started"]), fmt(v["finished"]),
                                 f"{v['duration']:.2f}" if v["duration"] is not None else "",
-                                int(v["rate"]) if v["rate"] else "", v["sha256"] or "", v["attempts"], v["error"] or ""])
+                                int(v["rate"]) if v["rate"] else "", v["sha256"] or "", v["attempts"], csv_text(v["error"] or "")])
                 yield buf.getvalue()
                 buf.seek(0)
                 buf.truncate()

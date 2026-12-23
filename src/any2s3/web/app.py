@@ -7,6 +7,7 @@ from any2s3.i18n import carry, tr
 
 import logging
 import os
+import re
 import threading
 import time
 import uuid
@@ -17,6 +18,7 @@ from typing import Literal, Optional
 
 import yaml
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi.openapi.docs import get_swagger_ui_html
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
@@ -25,10 +27,12 @@ from .. import __version__
 from ..core import filesearch
 from ..core.engine import JobLocked, TargetMismatch
 from ..core.probe import Probe
+from ..core.scanner import ForbiddenSource, check_source_path
+from ..core.sources import internal_dirs
 from ..core.s3client import make_client
 from ..profiles.model import Profile
 from ..scheduler import Schedule
-from ..secrets import SecretStore
+from ..secrets import SecretStore, proxy_origin
 from ..units import parse_rate, rate_problem
 from .jobs import JobManager
 from .overview import overview
@@ -45,9 +49,9 @@ STATIC_DIR = Path(__file__).parent / "static"
 
 
 # ------------------------------------------------------------------ schémas
-class LoginIn(BaseModel):
-    username: str
-    password: str
+class LoginIn(BaseModel):   # ouvert sans connexion : longueurs bornées, l'identifiant est écrit dans l'audit
+    username: str = Field(max_length=64)
+    password: str = Field(max_length=1024)
 
 
 class MeIn(BaseModel):
@@ -60,16 +64,17 @@ class SecretIn(BaseModel):
     secret_key: Optional[str] = None
     username: Optional[str] = None
     password: Optional[str] = None
+    proxy: Optional[str] = None      # adresse du proxy, seul destinataire de l'identifiant
 
 
 class UserIn(BaseModel):
     username: str
-    password: str
+    password: str = Field(max_length=1024)
     role: Literal["viewer", "operator", "admin"] = "viewer"
 
 
 class UserUpdate(BaseModel):
-    password: Optional[str] = None
+    password: Optional[str] = Field(None, max_length=1024)
     role: Optional[Literal["viewer", "operator", "admin"]] = None
 
 
@@ -119,7 +124,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         jobs.stop_all()
         db.close()
 
-    app = FastAPI(title="any2s3", version=__version__, docs_url="/api/docs", openapi_url="/api/openapi.json",
+    app = FastAPI(title="any2s3", version=__version__, docs_url=None, openapi_url=None,
                   redoc_url=None, lifespan=lifespan)
     app.state.db, app.state.jobs, app.state.profiles, app.state.cfg = db, jobs, profiles, cfg
     app.state.keeper = keeper
@@ -158,11 +163,12 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "same-origin")
-        if not request.url.path.startswith("/api/docs"):
-            response.headers.setdefault(
-                "Content-Security-Policy",
-                "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
-                "connect-src 'self'; font-src 'self'; frame-ancestors 'none'")
+        # la page de documentation charge Swagger UI depuis jsdelivr, elle seule
+        extra = " 'unsafe-inline' https://cdn.jsdelivr.net" if request.url.path == "/api/docs" else ""
+        response.headers.setdefault(
+            "Content-Security-Policy",
+            f"default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'{extra}; script-src 'self'{extra}; "
+            "connect-src 'self'; font-src 'self'; frame-ancestors 'none'")
         return response
 
     def current_user(request: Request) -> User:
@@ -201,7 +207,8 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             db.audit(body.username, "login_failed", detail={"ip": request.client.host if request.client else None})
             raise HTTPException(401, tr('identifiant ou mot de passe incorrect'))
         token = db.create_session(user.username, cfg.session_hours)
-        response.set_cookie(COOKIE, token, httponly=True, samesite="strict", secure=cfg.secure_cookies,
+        response.set_cookie(COOKIE, token, httponly=True, samesite="strict",
+                            secure=cfg.secure_cookies or request.url.scheme == "https",   # HTTPS annoncé par nginx
                             max_age=int(cfg.session_hours * 3600), path="/")
         db.audit(user.username, "login")
         return {"username": user.username, "role": user.role, "lang": db.user_lang(user.username)}
@@ -232,7 +239,35 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
     def health():
         return {"ok": True, "version": __version__}
 
+    @app.get("/api/openapi.json", include_in_schema=False)
+    def openapi(user: User = Depends(viewer)):
+        return app.openapi()
+
+    @app.get("/api/docs", include_in_schema=False)
+    def api_docs(user: User = Depends(viewer)):
+        return get_swagger_ui_html(openapi_url="/api/openapi.json", title="any2s3")
+
     # ------------------------------------------------------------ profils
+    def _check_safe(p: Profile) -> None:
+        """Refuse à l'enregistrement une source interne à any2s3, et un mot de passe écrit dans l'adresse du proxy."""
+        problems = []
+        if p.source.type == "files":
+            try:
+                check_source_path(p.source.path, internal_dirs(secrets_store), resolve=False)
+            except ForbiddenSource as exc:
+                problems.append({"loc": "source.path", "msg": str(exc)})
+        if p.network.proxy and "@" in p.network.proxy:
+            problems.append({"loc": "network.proxy", "msg": tr("pas d'identifiant dans l'adresse du proxy : l'enregistrer dans Administration › Secrets et le choisir dans « Identifiant proxy »")})
+        if problems:
+            raise HTTPException(422, problems)
+
+    def _masked(p: Profile) -> Profile:
+        """Profil d'avant la 0.12.2 avec un mot de passe dans l'adresse du proxy : jamais affiché ni exporté."""
+        if p.network.proxy and "@" in p.network.proxy:
+            p = p.model_copy(deep=True)
+            p.network.proxy = re.sub(r"^(\w+://)?.*@", r"\1***@", p.network.proxy)
+        return p
+
     def profile_summary(p: Profile) -> dict:
         st = jobs.state(p.name)
         return {"name": p.name, "source": p.source.label, "source_type": p.source.type, "endpoint": p.destination.endpoint,
@@ -252,7 +287,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
 
     @app.get("/api/profiles/{name}")
     def read_profile(name: str, user: User = Depends(viewer)):
-        return get_profile(name).model_dump(by_alias=True, exclude_none=True)
+        return _masked(get_profile(name)).model_dump(by_alias=True, exclude_none=True)
 
     def _check_rates(p: Profile, *, windows_only: bool = False) -> None:
         """Débits saisis : « 20 » sans unité (20 octets/s) est refusé avec un message clair.
@@ -282,6 +317,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         except ValidationError as exc:
             raise HTTPException(422, _validation_detail(exc))
         _check_rates(p)
+        _check_safe(p)
         applied = False
         if jobs.running(name):
             try:
@@ -333,6 +369,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
             p = Profile.model_validate(data)
         except ValidationError as exc:
             raise HTTPException(422, _validation_detail(exc))
+        _check_safe(p)
         if p.name in profiles.names() and not body.overwrite:
             raise HTTPException(409, tr('un profil « {p_name} » existe déjà', p_name=p.name))
         profiles.save(p)
@@ -341,7 +378,7 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
 
     @app.get("/api/profiles/{name}/export")
     def export_profile(name: str, user: User = Depends(viewer)):
-        return PlainTextResponse(get_profile(name).to_yaml(), media_type="application/x-yaml",
+        return PlainTextResponse(_masked(get_profile(name)).to_yaml(), media_type="application/x-yaml",
                                  headers={"Content-Disposition": f'attachment; filename="{name}.yaml"'})
 
     tests: dict[str, Probe] = {}
@@ -600,7 +637,10 @@ def create_app(state_dir: str | Path, config: ServerConfig | None = None, *, cli
         else:
             if not body.username or not body.password:
                 raise HTTPException(422, tr('username et password requis'))
-            value = {"username": body.username, "password": body.password}
+            try:
+                value = {"username": body.username, "password": body.password, "proxy": proxy_origin(body.proxy or "")}
+            except ValueError as exc:
+                raise HTTPException(422, str(exc)) from None
         secrets_store.set(name, value)
         db.audit(user.username, "secret_set", name, {"kind": body.kind})
         return {"name": name}

@@ -226,7 +226,7 @@ def test_probe_through_a_proxy(tmp_path, s3_endpoint, bucket):
     src = small_tree(tmp_path / "src")
     proxy = HttpForwardProxy(require_auth="alice:s3cr3t")
     store = SecretStore(tmp_path / "state")
-    store.set("px", {"username": "alice", "password": "s3cr3t"})
+    store.set("px", {"username": "alice", "password": "s3cr3t", "proxy": f"http://127.0.0.1:{proxy.port}"})
     data = {"name": "px", "source": {"path": str(src)},
             "destination": {"endpoint": s3_endpoint, "bucket": bucket, "credentials": "env"},
             "network": {"proxy": f"http://127.0.0.1:{proxy.port}"}}

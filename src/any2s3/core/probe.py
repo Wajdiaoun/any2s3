@@ -223,9 +223,16 @@ class Probe:
     def _check_source(self):
         if self.profile.source.type == "s3":
             return self._check_source_s3()
+        from .scanner import ForbiddenSource, check_source_path
+        from .sources import internal_dirs
+
         path = self.profile.source.path
 
         def look():
+            try:
+                check_source_path(path, internal_dirs(self.store))
+            except ForbiddenSource as exc:
+                raise StepFailed(str(exc)) from None
             if not os.path.exists(path):
                 raise StepFailed(tr("{path} n'existe pas sur ce serveur", path=path),
                                  tr('Vérifier le chemin, et que le partage NFS est bien monté (df -h, mount | grep nfs).'))

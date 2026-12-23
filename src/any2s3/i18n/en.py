@@ -1037,4 +1037,21 @@ EN = {
     'index de recherche de %s : construction pour %d fichiers': 'search index of %s: building for %d files',
     'index de recherche de %s non construit : pas assez de place sur le disque': 'search index of %s not built: not enough disk space',
     'suivi de %s converti pour la recherche rapide en %.0f s': 'tracking of %s converted for fast search in %.0f s',
+    # --- sécurité (0.12.2)
+    'adresse du proxy (http://hôte:port) : ':
+        'proxy address (http://host:port): ',
+    "adresse du proxy (http://hôte:port) : l'identifiant ne sera envoyé qu'à elle":
+        'proxy address (http://host:port): the credential will only be sent to it',
+    "{path} : répertoire interne d'any2s3 (réglages, secrets), il ne peut pas être copié":
+        '{path}: internal any2s3 directory (settings, secrets), it cannot be copied',
+    "répertoire interne d'any2s3, jamais copié":
+        'internal any2s3 directory, never copied',
+    'adresse de proxy invalide (attendu : http://proxy.mondomaine.fr:8080, sans identifiant)':
+        'invalid proxy address (expected: http://proxy.mydomain.com:8080, without credentials)',
+    "le secret {ref!r} n'est lié à aucune adresse de proxy : l'enregistrer à nouveau avec l'adresse du proxy (Administration › Secrets, ou any2s3 secret set)":
+        'secret {ref!r} is not bound to any proxy address: save it again with the proxy address (Administration › Secrets, or any2s3 secret set)',
+    'le secret {ref!r} est réservé au proxy {allowed}, pas à {asked}':
+        'secret {ref!r} is reserved for proxy {allowed}, not {asked}',
+    "pas d'identifiant dans l'adresse du proxy : l'enregistrer dans Administration › Secrets et le choisir dans « Identifiant proxy »":
+        'no credentials in the proxy address: save them in Administration › Secrets and pick them in "Proxy credentials"',
 }

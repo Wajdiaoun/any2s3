@@ -30,7 +30,7 @@ from . import journal as J
 from .fsmeta import birth_time_ns
 from .health import SourceHealth, is_suspect, s3_check
 from .keys import Excluder, KeyError_, relpath_to_key
-from .scanner import ScanStats, SourceUnavailable, scan as scan_files
+from .scanner import CONFIG_DIRS, ScanStats, SourceUnavailable, check_source_path, scan as scan_files
 from .transfer import READ_CHUNK, Interrupted, Requeued, SourceChanged, describe, is_retriable, mtime_str
 
 log = logging.getLogger(__name__)
@@ -124,8 +124,9 @@ class FileHandle:
 class FileSource:
     kind = "files"
 
-    def __init__(self, path: str, *, follow_symlinks: bool = False):
+    def __init__(self, path: str, *, follow_symlinks: bool = False, protected: tuple[str, ...] = ()):
         self.path = path
+        self.protected = protected
         self.root = os.fsencode(os.path.abspath(path))
         self.follow_symlinks = follow_symlinks
         self.health = SourceHealth(path)
@@ -133,6 +134,10 @@ class FileSource:
 
     def prepare(self) -> None:
         pass
+
+    def check_allowed(self) -> None:
+        """Lève ForbiddenSource si la source est un répertoire d'any2s3 (à appeler quand elle répond)."""
+        check_source_path(self.path, self.protected)
 
     def open(self, row: J.FileRow, path: bytes | None = None) -> FileHandle:
         return FileHandle(path or os.path.join(self.root, row.relpath), row)
@@ -147,7 +152,7 @@ class FileSource:
         return is_suspect(exc)
 
     def scan(self, jrnl: J.Journal, **kw):
-        return scan_files(self.path, jrnl, follow_symlinks=self.follow_symlinks, **kw)
+        return scan_files(self.path, jrnl, follow_symlinks=self.follow_symlinks, protected=self.protected, **kw)
 
 
 # ====================================================================== S3
@@ -362,6 +367,9 @@ class S3Source:
                                                         connect_timeout=5, read_timeout=15, max_attempts=1)
             return self._health_client
 
+    def check_allowed(self) -> None:
+        pass
+
     def prepare(self) -> None:
         self.client()   # identifiants et proxy de la source validés avant le scan
 
@@ -477,8 +485,13 @@ class S3Source:
         return stats, stale
 
 
+def internal_dirs(store: SecretStore) -> tuple[str, ...]:
+    """Répertoires d'any2s3 (état, secrets, réglages) : jamais une source de copie."""
+    return (str(store.dir), *CONFIG_DIRS)
+
+
 def make_source(profile: Profile, store: SecretStore, *, max_connections: int = 32):
     src = profile.source
     if src.type == "s3":
         return S3Source(profile, store, max_connections=max_connections)
-    return FileSource(src.path, follow_symlinks=src.follow_symlinks)  # type: ignore[arg-type]
+    return FileSource(src.path, follow_symlinks=src.follow_symlinks, protected=internal_dirs(store))  # type: ignore[arg-type]

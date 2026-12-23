@@ -21,11 +21,10 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import getenv
-from ..profiles.model import Profile
+from ..profiles.model import _NAME_RE, Profile
 
 ROLES = ("viewer", "operator", "admin")
 _USER_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._@-]{0,63}$")
-_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
 # ------------------------------------------------------------------ configuration
@@ -133,7 +132,7 @@ class ServerDB:
 
     # utilisateurs
     def add_user(self, username: str, password: str, role: str) -> None:
-        if not _USER_RE.match(username):
+        if not _USER_RE.fullmatch(username):
             raise ValueError(tr("nom d'utilisateur invalide (lettres, chiffres, . _ @ -)"))
         if role not in ROLES:
             raise ValueError(tr('rôle inconnu : {role} ({join})', role=role, join=', '.join(ROLES)))
@@ -181,18 +180,20 @@ class ServerDB:
             fail = self._db.execute("SELECT count, last FROM login_failures WHERE username=?", (username,)).fetchone()
             if fail and fail[0] >= max_failures and now - fail[1] < lockout_s:
                 raise PermissionError(tr("trop d'échecs de connexion : compte verrouillé quelques minutes"))
+            # l'essai compte avant la vérification (lente) du mot de passe : des essais simultanés ne passent
+            # pas au travers du verrouillage ; une connexion réussie l'efface
+            self._db.execute("DELETE FROM login_failures WHERE last < ?", (now - lockout_s,))
+            self._db.execute("INSERT INTO login_failures VALUES(?,1,?) ON CONFLICT(username) DO UPDATE SET count=count+1, last=?",
+                             (username, now, now))
             row = self._db.execute("SELECT password, role FROM users WHERE username=?", (username,)).fetchone()
         ok = row is not None and verify_password(password, row[0])
         if row is None:
             verify_password(password, hash_password("leurre-temps-constant"))  # même durée qu'un vrai essai
+        if not ok:
+            return None
         with self._lock:
-            if ok:
-                self._db.execute("DELETE FROM login_failures WHERE username=?", (username,))
-                return User(username, row[1])
-            count = (fail[0] if fail and now - fail[1] < lockout_s else 0) + 1
-            self._db.execute("INSERT INTO login_failures VALUES(?,?,?) ON CONFLICT(username) DO UPDATE SET count=?, last=?",
-                             (username, count, now, count, now))
-        return None
+            self._db.execute("DELETE FROM login_failures WHERE username=?", (username,))
+        return User(username, row[1])
 
     def create_session(self, username: str, hours: float) -> str:
         token = secrets.token_urlsafe(32)
@@ -256,12 +257,12 @@ class ProfileStore:
         self._lock = threading.Lock()
 
     def path(self, name: str) -> Path:
-        if not _NAME_RE.match(name):
+        if not _NAME_RE.fullmatch(name):
             raise ValueError(tr('nom de profil invalide : {name!r}', name=name))
         return self.dir / f"{name}.yaml"
 
     def names(self) -> list[str]:
-        return sorted(p.stem for p in self.dir.glob("*.yaml") if _NAME_RE.match(p.stem))
+        return sorted(p.stem for p in self.dir.glob("*.yaml") if _NAME_RE.fullmatch(p.stem))
 
     def get(self, name: str) -> Profile:
         p = self.path(name)

@@ -201,7 +201,7 @@ def test_http_proxy_with_auth_and_no_proxy(tmp_path, s3_endpoint, s3, bucket, ma
     write_file(src / "b.txt", 100, 2)
     proxy = HttpForwardProxy(require_auth="alice:s3cr3t:@")
     store = SecretStore(tmp_path / "state")
-    store.set("proxy", {"username": "alice", "password": "s3cr3t:@"})
+    store.set("proxy", {"username": "alice", "password": "s3cr3t:@", "proxy": f"http://127.0.0.1:{proxy.port}"})
     try:
         data = make_profile(src).model_dump(by_alias=True)
         data["network"] = {"proxy": f"http://127.0.0.1:{proxy.port}", "proxy_credentials": "ref:proxy"}

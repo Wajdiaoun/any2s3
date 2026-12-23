@@ -258,7 +258,7 @@ sudo setsebool -P httpd_can_network_connect 1 && sudo systemctl reload nginx
 sudo firewall-cmd --permanent --add-service=https && sudo firewall-cmd --reload
 ```
 
-L'API est documentée sur `/api/docs`.
+L'API est documentée sur `/api/docs` (une fois connecté).
 
 
 ## Supervision
@@ -278,6 +278,7 @@ any2s3 profile init projets -o projets.yaml
 
 # 2. les clés S3, chiffrées localement (le profil ne contient que « ref:s3-prod »)
 any2s3 secret set s3-prod --s3 --access-key AKIA...
+any2s3 secret set proxy-corp --proxy --proxy-url http://proxy.exemple.local:8080   # si besoin ; envoyé à cette adresse seulement
 
 # 3. vérifier source, connexion, proxy et capacités du stockage
 any2s3 test projets.yaml

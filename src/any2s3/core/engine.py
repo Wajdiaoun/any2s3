@@ -25,7 +25,7 @@ from ..scheduler import Schedule
 from ..secrets import SecretStore
 from ..units import parse_rate, parse_size
 from . import journal as J
-from .keys import display_path
+from .keys import csv_text, display_path
 from .ratelimit import MemoryBudget, RateLimiter
 from .activity import Recorder
 from .health import is_network_fs, s3_check
@@ -537,10 +537,12 @@ class Job:
     def _source_ready(self) -> bool:
         """Source disponible avant le scan (au démarrage du serveur, le partage n'est pas toujours monté)."""
         ok, reason = self.source_health.check(max_age=0)
-        if ok:
-            return True
-        self.report_outage("source", reason)
-        return self.wait_healthy()
+        if not ok:
+            self.report_outage("source", reason)
+            if not self.wait_healthy():
+                return False
+        self.source.check_allowed()
+        return True
 
     def wait_healthy(self) -> bool:
         """Attend la fin d'une coupure. False si la tâche doit s'arrêter."""
@@ -926,8 +928,8 @@ class Job:
             w = csv.writer(fh)
             w.writerow(["status", "path", "key", "size", "sha256", "error"])
             for row in jrnl.iter_files((J.FAILED, J.EXCLUDED, J.DEFERRED, J.VANISHED, J.IN_PROGRESS)):
-                w.writerow([row.status, display_path(row.relpath), row.key or "", row.size, row.sha256 or "",
-                            row.error or ""])
+                w.writerow([row.status, csv_text(display_path(row.relpath)), csv_text(row.key or ""), row.size, row.sha256 or "",
+                            csv_text(row.error or "")])
         self._prune(rdir)
         return summary
 

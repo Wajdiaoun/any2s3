@@ -71,11 +71,11 @@ function Users() {
 function Secrets() {
   const toast = useToast();
   const { data, reload } = usePoll<{ name: string }[]>("/api/secrets", 0);
-  const [f, setF] = useState({ name: "", kind: "s3", a: "", b: "" });
+  const [f, setF] = useState({ name: "", kind: "s3", a: "", b: "", proxy: "" });
   const add = async (e: FormEvent) => {
     e.preventDefault();
-    const body = f.kind === "s3" ? { kind: "s3", access_key: f.a, secret_key: f.b } : { kind: "proxy", username: f.a, password: f.b };
-    try { await api.put(`/api/secrets/${encodeURIComponent(f.name)}`, body); toast(t("Secret {name} enregistré", { name: f.name })); setF({ name: "", kind: f.kind, a: "", b: "" }); reload(); }
+    const body = f.kind === "s3" ? { kind: "s3", access_key: f.a, secret_key: f.b } : { kind: "proxy", username: f.a, password: f.b, proxy: f.proxy };
+    try { await api.put(`/api/secrets/${encodeURIComponent(f.name)}`, body); toast(t("Secret {name} enregistré", { name: f.name })); setF({ name: "", kind: f.kind, a: "", b: "", proxy: "" }); reload(); }
     catch (ex) { toast((ex as Error).message, true); }
   };
   const remove = async (n: string) => {
@@ -100,6 +100,7 @@ function Secrets() {
         <h2 id="h-ns">{t("Ajouter ou remplacer")}</h2>
         <div className="field"><label htmlFor="sn">{t("Nom")}</label><input id="sn" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="s3-prod" required /></div>
         <div className="field"><label htmlFor="sk">{t("Type")}</label><select id="sk" value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}><option value="s3">{t("Clés S3")}</option><option value="proxy">{t("Identifiant proxy")}</option></select></div>
+        {f.kind === "proxy" && <div className="field"><label htmlFor="sp">{t("Adresse du proxy")}</label><input id="sp" value={f.proxy} onChange={(e) => setF({ ...f, proxy: e.target.value })} placeholder={t("http://proxy.exemple.local:8080")} required /><div className="hint">{t("L'identifiant ne sera envoyé qu'à cette adresse.")}</div></div>}
         <div className="field"><label htmlFor="sa">{f.kind === "s3" ? "Access key" : t("Utilisateur")}</label><input id="sa" autoComplete="off" value={f.a} onChange={(e) => setF({ ...f, a: e.target.value })} required /></div>
         <div className="field"><label htmlFor="sb">{f.kind === "s3" ? t("Secret key") : t("Mot de passe")}</label><input id="sb" type="password" autoComplete="new-password" value={f.b} onChange={(e) => setF({ ...f, b: e.target.value })} required /></div>
         <button className="btn primary">{t("Enregistrer")}</button>

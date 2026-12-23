@@ -164,7 +164,7 @@ logs:
 - **Schedule**: a week grid where windows are drawn with the mouse, with a simulated end time.
 - **Administration**: accounts (read-only, operator, administrator), encrypted secrets never shown again, audit log.
 
-Security: hashed passwords (scrypt), lockout after 5 failures, `HttpOnly` + `SameSite=Strict` session cookie, anti-CSRF header, directory browser limited to the declared roots, CSP headers. The API is documented at `/api/docs`.
+Security: hashed passwords (scrypt), lockout after 5 failures, `HttpOnly` + `SameSite=Strict` session cookie, anti-CSRF header, directory browser limited to the declared roots, CSP headers. The API is documented at `/api/docs` (once signed in).
 
 HTTPS with nginx and the internal CA certificate:
 

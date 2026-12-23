@@ -15,6 +15,7 @@ import secrets as _secrets
 import threading
 from dataclasses import dataclass
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -130,10 +131,29 @@ def resolve_s3_credentials(ref: str | None, store: SecretStore) -> S3Credentials
         raise ValueError(tr("le secret {name!r} n'est pas une paire de clés S3", name=name)) from exc
 
 
-def resolve_proxy_credentials(ref: str | None, store: SecretStore) -> tuple[str, str] | None:
+def proxy_origin(url: str) -> str:
+    """« http://proxy:8080 » : l'adresse d'un proxy sous une forme comparable (ValueError si invalide)."""
+    text = url.strip() if "://" in url else "http://" + url.strip()
+    try:
+        u = urlsplit(text)
+        host, port = u.hostname, u.port or (443 if u.scheme == "https" else 80)
+    except ValueError:
+        host = None
+    if not host or u.scheme not in ("http", "https") or u.username is not None:
+        raise ValueError(tr("adresse de proxy invalide (attendu : http://proxy.mondomaine.fr:8080, sans identifiant)"))
+    return f"{u.scheme}://{host}:{port}"
+
+
+def resolve_proxy_credentials(ref: str | None, store: SecretStore, proxy: str) -> tuple[str, str] | None:
+    """Identifiant à présenter à `proxy`. Il ne part que vers l'adresse enregistrée avec lui : un profil
+    ne peut pas l'envoyer à un autre serveur."""
     if ref is None:
         return None
     value = store.get(ref[4:] if ref.startswith("ref:") else ref)
+    if "username" in value and not value.get("proxy"):
+        raise ValueError(tr("le secret {ref!r} n'est lié à aucune adresse de proxy : l'enregistrer à nouveau avec l'adresse du proxy (Administration › Secrets, ou any2s3 secret set)", ref=ref))
+    if "username" in value and value["proxy"] != proxy_origin(proxy):
+        raise ValueError(tr("le secret {ref!r} est réservé au proxy {allowed}, pas à {asked}", ref=ref, allowed=value["proxy"], asked=proxy_origin(proxy)))
     try:
         return value["username"], value["password"]
     except KeyError as exc:

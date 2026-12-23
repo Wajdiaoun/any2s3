@@ -70,7 +70,7 @@ def proxy_for(profile: Profile, store: SecretStore, location: S3Location | None 
     if host_bypasses_proxy(host, net.no_proxy):
         log.info(tr('endpoint %s dans no_proxy : connexion directe'), host)
         return None
-    return _proxy_url(net.proxy, resolve_proxy_credentials(net.proxy_credentials, store))
+    return _proxy_url(net.proxy, resolve_proxy_credentials(net.proxy_credentials, store, net.proxy))
 
 
 def make_client(profile: Profile, store: SecretStore, *, max_connections: int | None = None,

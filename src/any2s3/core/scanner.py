@@ -24,6 +24,35 @@ log = logging.getLogger(__name__)
 BATCH = 5000
 
 
+CONFIG_DIRS = ("/etc/any2s3", "/etc/nfs2s3")
+
+
+class ForbiddenSource(ValueError):
+    """La source est un répertoire d'any2s3 : ses secrets partiraient vers le S3."""
+
+
+def check_source_path(path: str, protected: tuple[str, ...], *, resolve: bool = True) -> None:
+    """Refuse une source située dans un répertoire d'any2s3. resolve=False : sans lire le disque
+    (un montage NFS bloqué ne doit pas bloquer l'enregistrement d'un profil)."""
+    norm = os.path.realpath if resolve else os.path.abspath
+    real = norm(path)
+    for d in protected:
+        for base in {os.path.abspath(d), os.path.realpath(d)}:
+            if real == base or real.startswith(base.rstrip("/") + "/"):
+                raise ForbiddenSource(tr("{path} : répertoire interne d'any2s3 (réglages, secrets), il ne peut pas être copié", path=path))
+
+
+def _identities(protected: tuple[str, ...]) -> set[tuple[int, int]]:
+    out = set()
+    for d in protected:
+        try:
+            s = os.stat(d)
+            out.add((s.st_dev, s.st_ino))
+        except OSError:
+            pass
+    return out
+
+
 class SourceUnavailable(Exception):
     """La source a cessé de répondre pendant le scan : le scan est à refaire à son retour."""
 
@@ -43,12 +72,14 @@ class ScanStats:
 def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_symlinks: bool,
          min_age: float, threads: int = 8, stop: threading.Event | None = None,
          progress=None, thread_prefix: str = "", on_error=None,
-         abort: threading.Event | None = None) -> tuple[ScanStats, list[int]]:
+         abort: threading.Event | None = None,
+         protected: tuple[str, ...] = ()) -> tuple[ScanStats, list[int]]:
     """Scanne `root`, met le journal à jour, renvoie (stats, uploads devenus obsolètes).
 
     on_error(exc) : appelé sur une erreur de lecture ; True = la source est indisponible, le scan
     s'arrête (SourceUnavailable) sans rien marquer comme disparu. `abort` peut aussi être levé de
-    l'extérieur (montage bloqué détecté par la surveillance de la tâche).
+    l'extérieur (montage bloqué détecté par la surveillance de la tâche). `protected` : répertoires
+    d'any2s3, jamais copiés même s'ils sont sous la racine ou au bout d'un lien.
     """
     t0 = time.time()
     root_b = os.fsencode(os.path.abspath(root))
@@ -63,6 +94,7 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
     pending = [1]
     pending_lock = threading.Lock()
     seen_dirs: set[tuple[int, int]] = set()
+    internal = _identities(protected)
     seen_lock = threading.Lock()
     stop = stop or threading.Event()
     abort = abort or threading.Event()
@@ -142,12 +174,21 @@ def scan(root: str, jrnl: J.Journal, *, prefix: str, exclude: list[str], follow_
                                 batch.append(excluded_entry(rel, tr('lien symbolique ignoré (follow_symlinks: false)')))
                                 continue
                             s = de.stat(follow_symlinks=follow_symlinks)
+                            if is_link and protected:
+                                try:
+                                    check_source_path(os.fsdecode(os.path.join(root_b, rel)), protected)
+                                except ForbiddenSource:
+                                    batch.append(excluded_entry(rel, tr("répertoire interne d'any2s3, jamais copié")))
+                                    continue
                         except OSError as exc:
                             if suspect(exc, os.path.join(root_b, rel)):
                                 break
                             batch.append(excluded_entry(rel, tr('stat impossible : {exc_strerror}', exc_strerror=exc.strerror)))
                             continue
                         if st.S_ISDIR(s.st_mode):
+                            if (s.st_dev, s.st_ino) in internal:
+                                batch.append(excluded_entry(rel, tr("répertoire interne d'any2s3, jamais copié")))
+                                continue
                             if is_link:
                                 with seen_lock:
                                     ident = (s.st_dev, s.st_ino)

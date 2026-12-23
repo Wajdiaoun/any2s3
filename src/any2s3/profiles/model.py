@@ -350,7 +350,7 @@ class Profile(_Strict):
     @field_validator("name")
     @classmethod
     def _check_name(cls, v):
-        if not _NAME_RE.match(v):
+        if not _NAME_RE.fullmatch(v):
             raise ValueError(tr('name : lettres, chiffres, . _ - (64 caractères max)'))
         return v
 

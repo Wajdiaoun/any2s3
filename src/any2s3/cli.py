@@ -24,7 +24,7 @@ from .core import journal as J
 from .core.engine import Job, JobLocked, TargetMismatch, default_state_dir
 from .core.keys import display_path
 from .profiles.model import Profile
-from .secrets import SecretStore
+from .secrets import SecretStore, proxy_origin
 from .units import human_duration, human_rate, human_size, human_speed
 
 EXIT_OK, EXIT_FAILED, EXIT_INTERRUPTED, EXIT_USAGE, EXIT_LOCKED = 0, 1, 3, 64, 75
@@ -426,9 +426,10 @@ def cmd_secret(args) -> int:
         return EXIT_OK
     if args.action == "set":
         if args.proxy:
+            address = proxy_origin(args.proxy_url or input(tr('adresse du proxy (http://hôte:port) : ')))
             user = args.username or input(tr('utilisateur proxy : '))
             pwd = getenv("SECRET_VALUE") or getpass.getpass(tr('mot de passe proxy : '))
-            store.set(args.name, {"username": user, "password": pwd})
+            store.set(args.name, {"username": user, "password": pwd, "proxy": address})
         else:
             ak = args.access_key or input("access key : ")
             sk = getenv("SECRET_VALUE") or getpass.getpass("secret key : ")
@@ -580,6 +581,7 @@ def build_parser() -> argparse.ArgumentParser:
     kind.add_argument("--proxy", action="store_true", help=tr('identifiant proxy'))
     ss.add_argument("--access-key")
     ss.add_argument("--username")
+    ss.add_argument("--proxy-url", help=tr("adresse du proxy (http://hôte:port) : l'identifiant ne sera envoyé qu'à elle"))
     ses.add_parser("list")
     sd = ses.add_parser("delete")
     sd.add_argument("name")
