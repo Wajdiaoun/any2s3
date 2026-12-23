@@ -2,6 +2,31 @@
 
 Chaque version est publiée sur la page [Releases](https://github.com/Wajdiaoun/any2s3/releases) avec son paquet RPM pour RHEL 9. Numérotation : `MAJEUR.MINEUR.CORRECTIF` (une correction incrémente le dernier chiffre, une nouvelle fonction le deuxième).
 
+## [0.12.2] - 2026-12-24
+
+Audit de sécurité et de robustesse. Mise à jour conseillée.
+
+### À faire après la mise à jour
+- **Identifiants proxy** : chaque identifiant est maintenant lié à l'adresse de son proxy. Ceux enregistrés avant cette version sont à saisir une fois à nouveau, avec l'adresse, dans Administration › Secrets (ou `any2s3 secret set <nom> --proxy --proxy-url http://proxy:8080`). D'ici là, les tâches qui passent par un proxy avec identifiant s'arrêtent avec un message clair. Les autres tâches ne changent pas.
+
+### Sécurité
+- Les répertoires d'any2s3 (état, secrets, réglages) ne peuvent plus être la source d'une copie, ni directement, ni par un lien, ni depuis un répertoire parent : un opérateur pouvait obtenir les secrets enregistrés.
+- Un identifiant proxy n'est envoyé qu'à l'adresse enregistrée avec lui.
+- Un mot de passe écrit dans l'adresse du proxy est refusé à l'enregistrement du profil, et masqué dans les profils existants.
+- Le verrouillage après 5 échecs tient aussi face à des essais simultanés ; longueur de l'identifiant et du mot de passe limitée à la connexion.
+- Export CSV : un nom de fichier qui commence comme une formule (`=`, `+`, `-`, `@`) est précédé d'une apostrophe.
+- `/api/docs` demande d'être connecté. Le cookie de session est marqué `Secure` dès que nginx annonce HTTPS.
+- Noms d'utilisateur et de profil terminés par un retour à la ligne refusés.
+
+### Corrigé
+- Une tâche ne peut plus se terminer en « terminé » s'il reste des fichiers à copier. Si le suivi ne peut plus être écrit (disque plein ou en panne), la copie s'arrête tout de suite avec le motif.
+- Relancer un fichier d'une tâche inconnue ne crée plus de suivi vide ; les valeurs extrêmes dans l'API ne donnent plus d'erreur 500.
+- Un profil enregistré juste avant une coupure de courant n'est plus perdu.
+
+### Ajouté
+- `audit_days` dans `server.yaml` : durée de conservation du journal d'audit (0 par défaut : tout garder).
+- Empreinte `SHA256SUMS` jointe à chaque version, et versions des bibliothèques Python figées dans le RPM.
+
 ## [0.12.1] - 2026-12-22
 
 ### Modifié
