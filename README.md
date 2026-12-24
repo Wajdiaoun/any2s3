@@ -32,7 +32,7 @@ File size: the part size grows automatically to stay under 10,000 parts (about 5
 One self-contained RPM: all Python dependencies are bundled, no internet access is needed.
 
 ```bash
-sudo dnf install ./any2s3-0.12.1-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
+sudo dnf install ./any2s3-0.12.2-1.el9.x86_64.rpm   # only pulls python3.11 from AppStream
 sudo any2s3 user add admin --role admin            # web interface account
 sudo systemctl enable --now any2s3                 # web interface on http://127.0.0.1:8080
 ```
